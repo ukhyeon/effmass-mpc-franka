@@ -15,7 +15,7 @@ Ubuntu 22.04, NVIDIA GPU, ROS 2 Humble 환경이다.
    - `FASTDDS_MAIN_PC_XML`: `goal1/config/fastdds_main_pc.xml.example`에 주소를 채운 사본
    - `HUMAN_PERCEPTION_*`, `HRC_WS`: 사람 인식을 켜는 명령, 그 프로세스를 찾는 문자열, 인식 래퍼, 작업공간 위치
 6. `goal1/config/h1_choice.env.example`을 `goal1/config/h1_choice.env`로 복사한다. 실행 설정(MPS 몫, 프로파일, MPC 옵션, 질량 모드)이며 예시는 2026-12-11 실물 실험 세트의 값이다.
-7. 사람 데이터는 [human_interface.md](human_interface.md)의 형식으로 넣는다. 공개된 인식 코드는 [hrc_ws-public](https://github.com/ukhyeon/hrc_ws-public)에 있다. 이 실험에 쓴 인식 사본(`HU_SENSING=fx`)과 사람 노드(`effmass_human` 패키지, `g1_run_human.sh node`가 부름)는 공개하지 않았다. 사람 노드는 SMPL-H 몸 모델 파일이 필요하다(라이선스 때문에 넣지 않음).
+7. 사람 데이터는 [human_interface.md](human_interface.md)의 형식으로 넣는다. 공개된 인식 코드는 [hrc_ws-public](https://github.com/ukhyeon/hrc_ws-public)에 있고, 설치 순서는 그 저장소의 [SETUP.md](https://github.com/ukhyeon/hrc_ws-public/blob/main/SETUP.md)에 있다. 이 실험에 쓴 인식 사본(`HU_SENSING=fx`)과 사람 노드(`effmass_human` 패키지, `g1_run_human.sh node`가 부름)는 공개하지 않았다. 사람 노드는 SMPL-H 몸 모델 파일이 필요하다(라이선스 때문에 넣지 않음).
 8. 다른 위치에 설치했으면 `EFFMASS_ROOT`에 effmass-mpc 폴더를 준다(기본 `~/effmass_mpc`). 프로파일(`goal1/config/real_slowc_*.yml`)의 `robot_cfg` 경로는 이 변수를 읽지 않으므로 직접 고친다.
 9. `main_pc/goal1/real/switches/MPC_CPUS`의 CPU 목록(4,5,10,11)은 이 실험의 PC 기준이다. 다른 PC에서는 고치거나 파일을 지운다.
 

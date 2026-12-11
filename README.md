@@ -141,10 +141,10 @@ SIL은 실물 MPC 프로그램에서 자동으로 만든 사본을 쓴다. 비�
 | 의존성 | 비고 |
 |---|---|
 | effmass-mpc | 공통 코드. 이 저장소의 `main_pc/`를 그 위에 같은 경로로 겹쳐 놓는다 |
-| Isaac Sim 4.5의 python, cuRobo (NVIDIA GPU MPC 라이브러리), NVIDIA Warp | 별도 설치. 시뮬레이터 화면은 쓰지 않는다 |
+| Isaac Sim 4.5의 python, cuRobo (NVIDIA GPU MPC 라이브러리), NVIDIA Warp | 별도 설치. cuRobo는 CUDA 11.8 툴킷으로 빌드한다. 시뮬레이터 화면은 쓰지 않는다 |
 | FR3 로봇 설정 (franka_description의 FR3 v2.1 URDF, 충돌 구) | 타사 자산에서 나온 것이라 넣지 않았다. `goal1/fr3v2_1/`에 만든다 |
 | ISO/TS 15066 부위별 값 | `goal1/data/iso_15066.json` (형식 예시만 넣었다) |
-| hrc_ws (사람 인식) | [hrc_ws-public](https://github.com/ukhyeon/hrc_ws-public). 이 실험의 인식 사본과 사람 노드는 공개하지 않았다 |
+| hrc_ws (사람 인식) | [hrc_ws-public](https://github.com/ukhyeon/hrc_ws-public). 설치 순서는 그 저장소의 [SETUP.md](https://github.com/ukhyeon/hrc_ws-public/blob/main/SETUP.md)에 있다. 이 실험의 인식 사본과 사람 노드는 공개하지 않았다 |
 | 제어 PC: franka_ros2 v2.7.1 (Docker), Ruckig 0.9.2 (`ros-humble-ruckig`) | 실시간 커널. 시험한 판이다 |
 
 ## 5. 실행
