@@ -1,3 +1,7 @@
+# Design memo (public repo, 2026-12)
+# Role: the real-time MPC: 60 Hz wall clock, joint state in, JointTrajectory out, human cost channel (effective-mass or uniform) on the GPU.
+# In/out: /joint_states (relay) + the person from shared memory -> /mpc/joint_trajectory; per-step record <name>_steps.npz and summary json.
+# Why: runs without Isaac Sim so it fits the 16.7 ms step next to the perception on one GPU; the record keys are what the analysis reads.
 """rp2_mpc_rt.py - real_prep2: GPU MPC library MPC without Isaac (no SimulationApp), wall-clock 60 Hz, joint state in, JointTrajectory out.
 Run with Isaac's python and the ROS paths: env_check/scripts/run_isaac_ros.sh (ROS_DOMAIN_ID 30, ROS_LOCALHOST_ONLY 1); see rp2_run.sh.
   input : sensor_msgs/JointState on --js-topic (default /NS_1/franka/joint_states), joints fr3_joint1..7 (matched by name); the latest
@@ -34,7 +38,7 @@ start after warm-up (real_prep3, default on):
   --warm-reset 1 : after the warm-up solves and just before the first real step, GPU MPC library's state filter (its "previous command") is
           set to the latest measured joint state with zero velocity and acceleration. Without it the warm-up solves advance the filter
           and the first target is tens of mrad away from a resting robot. 0 = as before.
-two-PC link (real_prep4, 2026-11-19; default off = as before):
+two-PC link (runs, 2026-11-19; default off = as before):
   --link c6 : joint state from the control-PC gateway (default topic /c6/joint_states, joints matched by name: the gateway sends
           fr3_joint1,3,2,4..7), subscription best effort depth 1; JointTrajectory output best effort depth 1, header.stamp = send
           time (system clock), first point time_from_start 0 (points 2..K: horizon time minus the first point's), hold point 0 -
@@ -45,11 +49,11 @@ two-PC link (real_prep4, 2026-11-19; default off = as before):
   With --js-source shm the receive time comes from rp2_js_relay.py (record index 17, monotonic clock).
   SIGINT (Ctrl+C) during the loop (2026-11-20): nothing more is published from the next check (step start or just before
   publishing), the records are saved, summary "stop" reason "SIGINT". Before the loop SIGINT ends the process as before.
-human input (real_prep5 H1, 2026-11-20; default --human off = as before, nothing below is built or imported):
+human input (real H1, 2026-11-20; default --human off = as before, nothing below is built or imported):
   --human shm --human-frame <live_frame yml> [--human-shm rp5_human] [--wait-human 120] [--human-near 1]
           The human input of the 11-18/19 Isaac live runs (lv_live_kinect.sh: step2b --human-source inertia --human-frame ... --profile
           live_t1.yml --meff on --meff-mode gain ...), without Isaac: /effmass/human_inertia_state is received by a separate process
-          (goal1/real_prep5/rp5_human_relay.py, its own ROS domain, e.g. 30 localhost) and kept as the latest message in shared memory;
+          (goal1/real/rp5_human_relay.py, its own ROS domain, e.g. 30 localhost) and kept as the latest message in shared memory;
           this process subscribes to nothing human-related and publishes nothing human-related. Each step HUMAN_HOOK copies the latest
           record into g1_human_link.HumanInertiaLink (node None, no display; same latest-slot fields as its ROS callback) and calls its
           pump(): frame transform (to_isaac), velocity EMA, tracking-loss hold, MeffInputs.set_human / set_age, as in step2b. After the
@@ -65,7 +69,7 @@ human input (real_prep5 H1, 2026-11-20; default --human off = as before, nothing
           summary gets "human".
 H2 (2026-11-20; defaults off = as before): --skip-late 1 (see the option help; summary skipped_slots, skip_events,
   late_at_start_max_ms; per step skip_before, late_start), profile key settings.mppi_particles (MPPI num_particles, e.g. 200).
-output smoothing (real_prep5 overnight filter, 2026-11-20; defaults off = as before):
+output smoothing (real overnight filter, 2026-11-20; defaults off = as before):
   --out-lpf <kind> [--out-lpf-hz 12] [--out-lpf-n 9] [--out-lpf-deg 1] [--out-lpf-m 4] [--out-lpf-feedback 1]
           causal smoothing of the published first point (goal1/scripts/rp5_out_filter.py: ema, bw2 = 2nd-order Butterworth 60 Hz bilinear,
           cd2, sg = polynomial end-point fit over the last n targets, blend = mean of the last m plans' predictions for this step; chains
@@ -94,12 +98,12 @@ human jump filter (H2, 2026-11-20; default off = as before):
           abdomen, chest COM) moved more than --hjf-jump m from the previous record starts a hold; held records are replaced by the
           last accepted record's data (with the new stamp / receive time: no tracking-loss hold, age as usual) until the torso is back
           within --hjf-back m of the last accepted torso, or more than --hjf-hold s after the last accepted record (then taken as is).
-          goal1/scripts/rp5_jump_filter.py; offline replay goal1/real_prep5/filt/jf_replay.py. Summary human.jump_filter.
+          goal1/scripts/rp5_jump_filter.py; offline replay goal1/real/filt/jf_replay.py. Summary human.jump_filter.
   --hjf-mode hold (default, the rule above) | anchor (2026-11-20 evening, opt-in; rp5_jump_filter.AnchorFilter): accept a record when
           its torso step from the previous record is <= --hjf-jump (default 0.3 in this mode) AND it is within --hjf-back m of the last
           ACCEPTED torso; or when the torso has moved <= --hjf-settle-step (0.1) m per record for --hjf-settle-n (3) records in a row and
           no torso COM is within --hjf-near (0.25) m of a robot collision sphere surface (measured joints; 0 = no near test); or more than
-          --hjf-hold-max (3.0) s after the last accepted record. --hjf-hold is not used. Comparison: goal1/real_prep5/filt/jf_cmp.py.
+          --hjf-hold-max (3.0) s after the last accepted record. --hjf-hold is not used. Comparison: goal1/real/filt/jf_cmp.py.
 human base exclusion (baseex, 2026-11-24; default off = as before):
   --human-base-exclude <yaml> (with --human shm; e.g. goal1/config/base_exclude.yaml, goal1/scripts/rp5_base_exclude.py): a human
           record whose pelvis COM (segment 0, node world) is inside the robot base / cart box of the file is not a person (the sensing
@@ -174,6 +178,17 @@ human velocity clean-up and speed-cost range (H2 cost, 2026-11-20 evening; defau
           gain_part_h); m_iso = ISO per segment (iso_15066.json, shoulders 3 kg with --human-shoulder 1). The risk field follows eta (no mass
           term of its own), so it changes with the mode. Uniform method (k_gain 0): eta = d0 in both modes. Summary human.part_cost /
           steps npz human_mass_mode (always written).
+  --human-field-a 1 [--hfa-dwall 0.03 --hfa-l0 0.10 --hfa-kf 0.10 --hfa-lmax 0.25 --hfa-p 2] (field A, tune_a 2026-11-25; default 0 = as
+          before; needs --human-field 1, W = --hf-wt): the effective-mass parts get a thin wall d_wall (no mass term, same wall cost) and
+          a risk field W (1 - (d - d_wall) / L)^p for d_wall <= d < d_wall + L, W inside the wall, L = clamp(L0 + kf x part excess, L0,
+          L_max) (part excess of the mass mode); --human-method uniform uses kf 0; the other parts keep the old rule (eta, field to
+          2 eta). g1_meff_gpu.MeffChannel.set_field_a (tested first as goal1/dev/field_a). Summary human.field_a (only when on).
+  --human-meff-parts LIST (tune_a 2026-11-25; default empty = as before: the six arm parts, + the shoulders with --human-shoulder 1):
+          parts that use the effective mass (arm d_base / k_gain, field A): comma separated segment names (g1_meff_gpu.ISO_SEGMENTS),
+          or +a,b to add to the default (e.g. +head). Recorded as before (human_arm_parts in the summary part_cost and the steps npz).
+  Profile key settings.mppi_horizon H (tune_a 2026-11-25; not given = particle_mpc.yml model.horizon 30, as before): MPPI horizon steps,
+          written into the particle override file (model.horizon; <out>_mppi_horizon.yml). Summary mppi_horizon, mppi_horizon_used (only
+          with the key); the steps npz horizon_t has one entry per horizon step as before.
   --goal-cycle 1 [--via-tol M --via-rot-tol R] (demo, 2026-11-20 night; default 0 = A <-> B toggle as before): the goals_wxyz of the
           scene are visited in order 0, 1, .., n-1, 0, .. (start at goal 1, q_start = goal 0 as before; with 2 goals this is the toggle).
           Goals whose index is in the scene key "via" (list of int) switch at --via-tol m / --via-rot-tol rad (pass-through waypoints,
@@ -187,6 +202,30 @@ human velocity clean-up and speed-cost range (H2 cost, 2026-11-20 evening; defau
           speed limiter / acceleration clip / output filter change that first point) up to 0.5 s ahead (all points if the horizon is shorter):
           steps npz plan_q (steps x points x 7, float32; NaN when nothing was planned: infeasible hold, escape step) and plan_t (points,
           s after the step's measured state = cumulative traj_dt). Copied from the horizon already moved to the CPU each step (no new sync).
+--e2e-echo 1 (night1130 e2e, A1; default 0 = as before, nothing recorded or published): per step, right after the JointTrajectory
+          is published, /mpc/e2e_echo (std_msgs/Float64MultiArray, same QoS as the trajectory; format agreed with the control-PC side):
+          data = [step, t_pub_main (wall s, the step's publish time), t_js_ctrl (header stamp s of the joint state the step used,
+          control-PC clock with --link c6), d_js_to_pub (s, receive of that joint state -> publish, main-PC monotonic clock),
+          d_cap_to_pub (s, earliest time carried with the human data the step used -> publish, main-PC wall clock; NaN without human
+          data)]. The earliest human time carried to the MPC is the HumanPose header stamp = sensing publish time (hrc_ws sensing_node
+          stamps now() after capture + pose inference; the camera capture time is not carried), the same stamp the MPC's human age
+          uses (g1_human_link pump). Steps npz keys e2e_js_stamp, e2e_js_to_pub, e2e_cap_to_pub, e2e_h_stamp, e2e_h_recv, e2e_use_wall
+          (wall s of the step start = human pickup), with t_pub_ns as before. Lockstep copies record the keys, nothing is published.
+--plan-pub 1 (plan 1202; default 0 = as before): /mpc/joint_trajectory carries the plan points within 0.5 s (NPLAN, as --rec-plan) with
+          positions / velocities / accelerations of the plan (first point after the limiter / clip / filter as before), time_from_start =
+          plan time after the measured joint state, header.stamp = header stamp of that joint state (t_js_ctrl, control-PC clock with
+          --link c6). Hold / escape steps keep their single point. Steps npz plan_pub_stamp, plan_pub_n, plan_pub_q / qd / qdd, plan_pub_tfs.
+--phase-lock 1 (sync 1202; default 0 = as before; with --human shm): the 60 Hz beat follows the arrival of new human records: their relay
+          receive time (monotonic, record index 6) folded on the step grid gives the arrival phase (EMA, gain --pl-gain); the grid offset moves
+          at most --pl-max-ms per step, command interval kept in [--pl-int-min-ms, --pl-int-max-ms], so that a step starts margin after an
+          arrival (margin --pl-margin-ms, < 0 = auto: p95 of the lateness (arrival - estimate, > 0) over the last 60 arrivals + --pl-margin-pad-ms,
+          at least 0.3 ms; 1 ms until 20 arrivals).
+          No new record for --pl-hold-ms: no adjustment. t_sched includes the offset (late step / deadline miss on the moved beat).
+          Steps npz pl_adj_ms, pl_err_ms, pl_phase_ms, pl_margin_ms, pl_wait_ms (relay receive -> step start of the step that picks a new
+          record), pl_hold; summary phase_lock.
+--pub-fix-ms P (final 1202; default 0 = as before): no publish before the step's scheduled slot + P ms (a longer step publishes at once),
+          so that steps of different weight give even publish intervals. Steps npz pf_wait_ms (time held), summary pub_fix.
+          Step compute (start -> publish) then includes the hold.
 Outputs (--out <prefix>): <prefix>_steps.npz (per step timing, sent points, state age, feasible, limiter scale), <prefix>_summary.json.
 """
 import argparse, json, os, sys, threading, time, types
@@ -211,9 +250,9 @@ ap.add_argument("--acc-max", type=float, default=9.5, help="(real_prep3) rad/s^2
 ap.add_argument("--vel-frac", type=float, default=0.9, help="(real_prep3) velocity limit = this x URDF velocity limit")
 ap.add_argument("--clip-feedback", type=int, default=1, help="(real_prep3) with --acc-clip 1: write the sent point into the solver state filter")
 ap.add_argument("--js-qos", default="reliable", choices=["reliable", "best_effort"], help="QoS of the joint-state subscription (best_effort = rclpy qos_profile_sensor_data)")
-ap.add_argument("--link", default="local", choices=["local", "c6"], help="(real_prep4) c6: control-PC gateway topics / QoS / message format")
-ap.add_argument("--stale-ms", type=float, default=0.0, help="(real_prep4) stop for good if no joint state for this long; 0 = off")
-ap.add_argument("--human", default="off", choices=["off", "shm"], help="(real_prep5 H1) shm: human input from rp5_human_relay.py shared memory; off = as before")
+ap.add_argument("--link", default="local", choices=["local", "c6"], help="(runs) c6: control-PC gateway topics / QoS / message format")
+ap.add_argument("--stale-ms", type=float, default=0.0, help="(runs) stop for good if no joint state for this long; 0 = off")
+ap.add_argument("--human", default="off", choices=["off", "shm"], help="(real H1) shm: human input from rp5_human_relay.py shared memory; off = as before")
 ap.add_argument("--human-shm", default="rp5_human", help="(H1) shared memory name written by rp5_human_relay.py")
 ap.add_argument("--human-frame", default="", help="(H1) node world -> robot base frame file (live_frame yml); required with --human shm")
 ap.add_argument("--wait-human", type=float, default=120.0, help="(H1) s to wait for the first human record before the warm-up")
@@ -263,6 +302,13 @@ ap.add_argument("--hgs-age", type=float, default=0.1, help="(H2 gap) human data 
 ap.add_argument("--hgs-rate", type=float, default=2.0, help="(H2 gap) largest change of the cap, m/s per s")
 ap.add_argument("--human-field", type=int, default=0, help="(H2 field) 1: effective-mass risk field (outer hill + inner wall)")
 ap.add_argument("--hf-wt", type=float, default=0.0, help="(H2 field) field height W (cost units, as the pose cost)")
+ap.add_argument("--human-field-a", type=int, default=0, help="(field A) 1: arm parts wall d_wall + risk field of range L(m) (0 = off, as before)")
+ap.add_argument("--hfa-dwall", type=float, default=0.03, help="(field A) arm wall thickness d_wall, m (no mass term)")
+ap.add_argument("--hfa-l0", type=float, default=0.10, help="(field A) field range L0 at no mass excess, m")
+ap.add_argument("--hfa-kf", type=float, default=0.10, help="(field A) field range gain kf per unit of part excess, m (uniform method: 0)")
+ap.add_argument("--hfa-lmax", type=float, default=0.25, help="(field A) field range upper bound L_max, m")
+ap.add_argument("--hfa-p", type=float, default=2.0, help="(field A) field exponent p: W (1 - (d - d_wall) / L)^p")
+ap.add_argument("--human-meff-parts", default="", help="(tune_a 1125) parts that use the effective mass: comma list of segment names, or +a,b added to the default; empty = as before")
 ap.add_argument("--human-depth-margin", type=float, default=0.0, help="(H2 field) torso depth margin D, m (0 = off)")
 ap.add_argument("--hdm-camera", default="", help="(H2 field) camera pose yml for the depth margin (t = camera position, world)")
 ap.add_argument("--human-k-gain", type=float, default=None, help="(night E2) mass-dependent part k_gain of the gain_part cost (default: 0.10 as before; 0 = uniform clearance d_base)")
@@ -282,6 +328,17 @@ ap.add_argument("--via-tol", type=float, default=0.03, help="(demo) switch toler
 ap.add_argument("--via-rot-tol", type=float, default=0.10, help="(demo) switch orientation tolerance, rad, of the 'via' goals (with --goal-cycle 1)")
 ap.add_argument("--speed-cap-dist", type=float, default=None, help="(H2 cost) override the profile's speed_cap_dist, m (default: profile)")
 ap.add_argument("--rec-camera-pose", default="", help="(H2 rec) camera pose yml kept (path + text) in <out>_human.npz")
+ap.add_argument("--phase-lock", type=int, default=0, help="(sync 1202) 1: move the 60 Hz beat so that steps start just after new human records arrive")
+ap.add_argument("--pl-margin-ms", type=float, default=-1.0, help="(sync 1202) step start after the arrival, ms; < 0 = auto (lateness p95 + pad)")
+ap.add_argument("--pl-margin-pad-ms", type=float, default=1.0, help="(sync 1202) added to the auto margin, ms")
+ap.add_argument("--pl-max-ms", type=float, default=0.3, help="(sync 1202) largest beat move per step, ms")
+ap.add_argument("--pl-int-min-ms", type=float, default=16.4, help="(sync 1202) smallest scheduled command interval, ms")
+ap.add_argument("--pl-int-max-ms", type=float, default=17.0, help="(sync 1202) largest scheduled command interval, ms")
+ap.add_argument("--pl-hold-ms", type=float, default=100.0, help="(sync 1202) no new record for this long: fixed beat")
+ap.add_argument("--pl-gain", type=float, default=0.1, help="(sync 1202) EMA gain of the arrival phase estimate")
+ap.add_argument("--pub-fix-ms", type=float, default=0.0, help="(final 1202) > 0: publish no earlier than the scheduled slot + this many ms")
+ap.add_argument("--plan-pub", type=int, default=0, help="(plan 1202) 1: the trajectory message carries the plan points within 0.5 s, time from the joint state used, header stamp = its stamp (see the docstring); 0 = as before")
+ap.add_argument("--e2e-echo", type=int, default=0, help="(night1130 e2e) 1: record main-PC times per step and publish /mpc/e2e_echo after each trajectory (see the docstring); 0 = off, as before")
 args = ap.parse_args()
 if args.human != "off" and not args.human_frame:
     ap.error("--human shm needs --human-frame")
@@ -301,6 +358,13 @@ S.POSE_ROT_W = SET.get("pose_rot_w"); S.MPPI_SEED = args.mppi_seed
 if int(SET.get("mppi_particles", 0) or 0) > 0 or int(SET.get("mppi_iters", 0) or 0) > 0:   # (H2 / OVERNIGHT_H1) profile keys: MPPI num_particles, n_iters (particle_mpc.yml 400, 5 otherwise)
     S.MPPI_SIZE = {**({"num_particles": int(SET["mppi_particles"])} if int(SET.get("mppi_particles", 0) or 0) > 0 else {}),
                    **({"n_iters": int(SET["mppi_iters"])} if int(SET.get("mppi_iters", 0) or 0) > 0 else {})}
+if int(SET.get("mppi_horizon", 0) or 0) > 0:   # (tune_a 1125) profile key mppi_horizon: MPPI horizon steps (particle_mpc.yml model.horizon 30 otherwise)
+    _hz_prev = S.mppi_override_file
+
+    def _hz_file():   # step2_scene particle override (seed, size) + model.horizon, written next to the results of this run
+        _b = _hz_prev(); _d = (yaml.safe_load(open(_b)) if _b else None) or {}
+        _d.setdefault("model", {})["horizon"] = int(SET["mppi_horizon"]); _f = args.out + "_mppi_horizon.yml"; yaml.safe_dump(_d, open(_f, "w")); return _f
+    S.mppi_override_file = _hz_file
 SPEED_LIM = float(SET.get("sphere_speed_limit", 0.0))
 NOT_APPLIED = sorted(k for k in SET if k.startswith(("speed_cap", "meff", "human")))
 HUMAN_ON = args.human != "off"
@@ -319,7 +383,7 @@ setup_curobo_logger("warn")
 import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.qos import QoSProfile, qos_profile_sensor_data, ReliabilityPolicy
-BE1 = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)   # (real_prep4) as traj_sender.py and the gateway
+BE1 = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)   # (runs) as traj_sender.py and the gateway
 from sensor_msgs.msg import JointState as RosJS
 from trajectory_msgs.msg import JointTrajectory as RosJT, JointTrajectoryPoint as RosJTP
 from builtin_interfaces.msg import Duration as RosDuration
@@ -350,7 +414,7 @@ log(f"MPC built {time.perf_counter() - t0:.1f}s, profile {args.profile}, robot c
     f"profile keys not applied (no human channel): {NOT_APPLIED}")
 NJ = len(mpc.joint_names); NAMES = [f"fr3_joint{k + 1}" for k in range(NJ)]; DTF = float(mpc.solver.safety_rollout.dynamics_model.state_filter.dt)
 TRAJ_DT = mpc.rollout_fn.dynamics_model.traj_dt.reshape(-1); HT = torch.cumsum(TRAJ_DT, 0); HT_NP = HT.cpu().numpy()
-HUMAN = MEFF = MEFF_INP = RI = None; HINFO = {}; HSH = None   # (shoulder 1124) HSH = human_shoulder.ShoulderSpheres with --human-shoulder 1
+HUMAN = MEFF = MEFF_INP = RI = None; HINFO = {}; HSH = None; FA_INFO = None   # (field A)   # (shoulder 1124) HSH = human_shoulder.ShoulderSpheres with --human-shoulder 1
 if HUMAN_ON:   # (H1) effective-mass / speed-cap channel as in step2b --meff on (live runs); hooked in before the goal setup and the first solve, as step2b
     sys.path.insert(0, os.path.expanduser(os.environ.get("EFFMASS_ROOT", "~/effmass_mpc") + "/goal1/scripts"))
     if args.meff_noop:   # (OVERNIGHT_H1) profiling only: g1_meff_gpu reads G1_MEFF_NOOP when the channel is built
@@ -403,6 +467,10 @@ if HUMAN_ON:   # (H1) effective-mass / speed-cap channel as in step2b --meff on 
         from human_shoulder import ShoulderSpheres
         HSH = ShoulderSpheres(args.human_shoulder_json, args.human_iso_override_json)
         MEFF.set_parts(tuple(G1M.ARM_PARTS) + tuple(G1M.SHOULDER_PARTS), HSH.iso); log(f"(shoulder) human shoulder on: {HSH.describe()}")
+    if args.human_meff_parts:   # (tune_a 1125) parts that use the effective mass (arm d_base / k_gain, field A); empty = as before
+        _mp = [x for x in args.human_meff_parts.lstrip("+").split(",") if x]; _md = [G1M.ISO_SEGMENTS[g] for g in MEFF.arm_segs]
+        MEFF.set_parts(tuple(_md + [x for x in _mp if x not in _md] if args.human_meff_parts.startswith("+") else _mp), MEFF.iso_override)
+        log(f"(tune_a) effective-mass parts: {[G1M.ISO_SEGMENTS[g] for g in MEFF.arm_segs]} (--human-meff-parts {args.human_meff_parts})")
     if args.human_other_d_base is not None or args.human_other_k_gain is not None:   # (kgain) non-arm segments: own d0 / k_gain
         if args.human_other_d_base is not None and args.human_other_d_base > LIVE_COST["eta_max"]:
             raise SystemExit(f"--human-other-d-base {args.human_other_d_base} > eta_max {LIVE_COST['eta_max']}: raise --human-eta-max")
@@ -415,6 +483,12 @@ if HUMAN_ON:   # (H1) effective-mass / speed-cap channel as in step2b --meff on 
     log(f"(kgain) human cost parts: {HMETA}")
     if args.human_field:   # (H2 field)
         MEFF.set_field(1, args.hf_wt); log(f"(H2 field) risk field on: W {args.hf_wt}, L = d_req (outer hill d_req .. 2 d_req)")
+    if args.human_field_a:   # (field A) after set_parts / set_other / set_field
+        if not args.human_field:
+            raise SystemExit("--human-field-a 1 needs --human-field 1 (W = --hf-wt)")
+        _fkf = 0.0 if args.human_method == "uniform" else float(args.hfa_kf)   # uniform: no mass term, as k_gain 0
+        MEFF.set_field_a(1, d_wall=args.hfa_dwall, L0=args.hfa_l0, kf=_fkf, L_max=args.hfa_lmax, p=args.hfa_p)
+        FA_INFO = dict(MEFF._fa, W=float(args.hf_wt), arm_parts=[G1M.ISO_SEGMENTS[g] for g in MEFF.arm_segs]); log(f"(field A) on: {FA_INFO}")
     if args.hsel != "off":   # (OVERNIGHT_H1) shape selection: wrap MeffInputs.set_human (reorder: selected shapes first, then set the count)
         HSEL_SET = MEFF_INP.set_human; HSEL = dict(h=None, mask=np.ones(G1M.N_SHAPES, bool), n=G1M.N_SHAPES, sph=None)
 
@@ -482,6 +556,7 @@ if args.goal_cycle:   # (demo) waypoint cycle: tolerances per goal, arrival log
 gb = mpc.setup_solve_single(Goal(current_state=js0, goal_state=js0, goal_pose=Pose.from_list(S.GOALS_WXYZ[goal_idx], ta)), 1)
 mpc.update_goal(gb); torch.cuda.synchronize()
 # ---- ROS ----
+E2E_PUB = None   # (night1130 e2e) echo publisher, made in the ROS block with --e2e-echo 1
 rclpy.init(); node = rclpy.create_node("rp2_mpc_rt"); LAST = [None, 0, 0.0, 0.0]   # (msg arrays, receive perf time, header stamp s, receive wall s)
 NRECV = [0]
 
@@ -507,7 +582,7 @@ if args.js_source == "shm":   # (test a) the joint state comes from rp2_js_relay
     if SHM is None:
         log(f"no shared memory {args.shm_name}"); sys.exit(3)
     resource_tracker.unregister(SHM._name, "shared_memory")   # the relay owns and removes the block
-    SB = np.ndarray((18 if SHM.size >= 18 * 8 else 17,), np.float64, buffer=SHM.buf)   # index 17: receive time, monotonic (real_prep4 relay)
+    SB = np.ndarray((18 if SHM.size >= 18 * 8 else 17,), np.float64, buffer=SHM.buf)   # index 17: receive time, monotonic (runs relay)
 
 
 def read_shm():
@@ -525,6 +600,9 @@ def read_shm():
 if args.js_source == "topic":
     node.create_subscription(RosJS, args.js_topic, on_js, BE1 if C6 else qos_profile_sensor_data if args.js_qos == "best_effort" else QoSProfile(depth=1))
 pub = node.create_publisher(RosJT, args.jt_topic, BE1 if C6 else QoSProfile(depth=10))
+if args.e2e_echo:   # (night1130 e2e) same domain and QoS as the trajectory
+    from std_msgs.msg import Float64MultiArray
+    E2E_PUB = node.create_publisher(Float64MultiArray, "/mpc/e2e_echo", BE1 if C6 else QoSProfile(depth=10))
 ex = SingleThreadedExecutor(); ex.add_node(node); threading.Thread(target=ex.spin, daemon=True).start()
 w0 = time.time()
 while LAST[0] is None and time.time() - w0 < args.wait_js:
@@ -580,6 +658,9 @@ if HUMAN_ON:
     HB = np.ndarray((HLEN,), np.float64, buffer=HSHM.buf)
 
 
+PL = dict(off=0.0, err=0.0, last=None, arr=[], res=[], margin=1e-3, phase=float("nan"), lock_step=-1) if args.phase_lock else None   # (sync 1202) phase lock state
+
+
 def read_human():
     """(H1) copy the latest relay record (seqlock) into HumanInertiaLink's latest slot, with the same fields as its ROS callback _on_msg."""
     for _ in range(100):
@@ -591,6 +672,8 @@ def read_human():
     if r[0] <= 0 or r[0] == HSEQ[0]:
         return
     HSEQ[0] = r[0]; HREC["relay_msgs"] = float(r[7]); HREC["pickups"] += 1
+    if PL is not None:   # (sync 1202) relay receive time (monotonic) of every new record
+        PL["arr"].append(float(r[6]))
     if HSHIFT is not None:   # (cam20) camera translation correction: COM and shape end points (node world frame)
         for _k, _n in (("com", 19), ("p0", 24), ("p1", 24)):
             _o = HOFF[_k][0]; r[_o:_o + 3 * _n] = (r[_o:_o + 3 * _n].reshape(_n, 3) + HSHIFT).reshape(-1)
@@ -707,6 +790,53 @@ NPLAN = int((HT_NP <= 0.5 + 1e-6).sum()) or len(HT_NP)   # (recplan 1124) plan p
 if args.rec_plan:
     R["plan_q"] = np.full((N, NPLAN, NJ), np.nan, np.float32); log(f"(recplan) MPC plan recorded: {NPLAN} points, {HT_NP[NPLAN - 1]:.3f} s ahead")
 R["pub_age"] = np.zeros(N); R["meas_q"] = np.zeros((N, NJ), np.float32); R["t_pub_ns"] = np.zeros(N, np.int64); R["goal_idx"] = np.zeros(N, np.int8)
+PLAN_K = NPLAN if args.plan_pub else args.k   # (plan 1202) points per trajectory message (off: --k as before)
+if args.plan_pub:   # (plan 1202) published plan per step (records only with the option)
+    R["plan_pub_stamp"] = np.full(N, np.nan); R["plan_pub_n"] = np.zeros(N, np.int16); R["plan_pub_tfs"] = np.full((N, NPLAN), np.nan, np.float32)
+    for _k in ("plan_pub_q", "plan_pub_qd", "plan_pub_qdd"):
+        R[_k] = np.full((N, NPLAN, NJ), np.nan, np.float32)
+    log(f"(plan) trajectory message = {NPLAN} plan points to {HT_NP[NPLAN - 1]:.3f} s, header stamp = joint state stamp")
+if args.pub_fix_ms > 0:   # (final 1202) fixed publish time records (only with the option)
+    R["pf_wait_ms"] = np.zeros(N)
+    log(f"(final) fixed publish time: no publish before the scheduled slot + {args.pub_fix_ms} ms")
+if PL is not None:   # (sync 1202) phase lock records (only with the option)
+    for _k in ("pl_adj_ms", "pl_err_ms", "pl_phase_ms", "pl_margin_ms", "pl_wait_ms"):
+        R[_k] = np.full(N, np.nan)
+    R["pl_hold"] = np.zeros(N, np.int8)
+    PL["lo"] = max(-args.pl_max_ms, args.pl_int_min_ms - DT * 1e3) * 1e-3; PL["hi"] = min(args.pl_max_ms, args.pl_int_max_ms - DT * 1e3) * 1e-3
+    log(f"(sync) phase lock on: move per step {PL['lo'] * 1e3:+.3f} .. {PL['hi'] * 1e3:+.3f} ms, margin {'auto' if args.pl_margin_ms < 0 else args.pl_margin_ms} ms, "
+        f"hold after {args.pl_hold_ms} ms without a record, gain {args.pl_gain}")
+
+
+def pl_step(k, a):
+    """(sync 1202) after the human pickup of step k (start a): fold the new arrivals on the grid, update the phase error, move the next starts."""
+    arr = PL["arr"]; PL["arr"] = []; hold_s = args.pl_hold_ms * 1e-3
+    for t in arr:
+        if t <= 0.0:
+            continue
+        p = (t - (T0 + PL["off"])) % DT; e = (p + PL["margin"] + DT / 2) % DT - DT / 2   # > 0: the steps should start later
+        if PL["last"] is None or t - PL["last"] > hold_s:
+            PL["err"] = e
+        else:
+            PL["res"] = (PL["res"] + [e - PL["err"]])[-60:]; PL["err"] += args.pl_gain * (e - PL["err"])
+        PL["last"] = t; PL["phase"] = p
+        if args.pl_margin_ms >= 0:
+            PL["margin"] = args.pl_margin_ms * 1e-3
+        elif len(PL["res"]) >= 20:
+            PL["margin"] = max(3e-4, float(np.percentile(np.maximum(PL["res"], 0.0), 95)) + args.pl_margin_pad_ms * 1e-3)
+    hold = PL["last"] is None or a - PL["last"] > hold_s; adj = 0.0
+    if not hold:
+        adj = min(max(PL["err"], PL["lo"]), PL["hi"]); PL["off"] += adj; PL["err"] -= adj
+        if PL["lock_step"] < 0 and abs(PL["err"]) < 5e-4:
+            PL["lock_step"] = k
+    R["pl_adj_ms"][k] = adj * 1e3; R["pl_err_ms"][k] = PL["err"] * 1e3; R["pl_phase_ms"][k] = PL["phase"] * 1e3; R["pl_margin_ms"][k] = PL["margin"] * 1e3
+    R["pl_hold"][k] = int(hold)
+    if arr:
+        R["pl_wait_ms"][k] = (a - arr[-1]) * 1e3
+if args.e2e_echo:   # (night1130 e2e) records only with the option
+    for _k in ("e2e_js_stamp", "e2e_js_to_pub", "e2e_cap_to_pub", "e2e_h_stamp", "e2e_h_recv", "e2e_use_wall"):
+        R[_k] = np.full(N, np.nan)
+    log("(e2e) echo on: /mpc/e2e_echo after each trajectory" + ("" if E2E_PUB is not None else " (no ROS here: recorded only)"))
 if GC is not None:   # (demo) 1 = goal switched on arrival at this step
     R["goal_arr"] = np.zeros(N, np.int8)
 REC_GE = bool(args.rec_goal_err) or args.out_lpf != "none"
@@ -762,18 +892,24 @@ SKIP = dict(slots=0, events=0, late_max=0.0); N_RUN = N   # (H2) --skip-late boo
 R["skip_before"] = np.zeros(N, np.int32); R["late_start"] = np.zeros(N)
 for k in range(N):
     sched = T0 + (k + SKIP["slots"]) * DT; now = pc(); KIN0 = [None]   # (OVERNIGHT_H1) limiter kinematics of this step
+    if PL is not None:   # (sync 1202) the beat moved by the phase lock
+        sched += PL["off"]
     if args.skip_late:   # (H2) late by more than one period at the start: drop the overdue slots, wait for the next slot
         _late = now - sched; SKIP["late_max"] = max(SKIP["late_max"], _late); R["late_start"][k] = _late
         if _late > DT:
             _n = int(_late / DT) + 1; SKIP["slots"] += _n; SKIP["events"] += 1; R["skip_before"][k] = _n
-            sched = T0 + (k + SKIP["slots"]) * DT
+            sched = T0 + (k + SKIP["slots"]) * DT + (PL["off"] if PL is not None else 0.0)   # (sync 1202) phase lock offset
         if k + SKIP["slots"] >= N:   # the wall length stays duration: the run ends at slot N
             N_RUN = k; break
     if sched > now:
         time.sleep(sched - now)
     a = pc(); HT = HUMAN_HOOK(k); _ha = pc() if HUMAN_ON else 0.0
+    if PL is not None:   # (sync 1202) phase lock: arrival phase -> next starts
+        pl_step(k, a)
     if args.js_source == "shm":
         read_shm()
+    PLAN_JS = LAST[2] if args.plan_pub else None   # (plan 1202) header stamp of the joint state the step uses
+    E2E_JS = (LAST[1], LAST[2]) if args.e2e_echo else None   # (night1130 e2e) receive time (monotonic) and header stamp of the state used
     sage = time.time() - LAST[2]; cur = state_from_last(bool(args.age_comp)); age = a - LAST[1]
     if HUMAN_ON:   # (H1) robot inverse inertia at the measured joints of this step
         _hb = pc()
@@ -792,7 +928,7 @@ for k in range(N):
     b = pc()
     if SIGREQ[0]:
         STOP.update(reason="SIGINT", step=k, wall=time.time(), age_ms=age * 1000); break
-    if STALE > 0 and age > STALE:   # (real_prep4) stop for good, nothing published from this step on
+    if STALE > 0 and age > STALE:   # (runs) stop for good, nothing published from this step on
         STOP.update(reason="stale joint state at step start", step=k, wall=time.time(), age_ms=age * 1000); break
     torch.cuda.synchronize(); s0 = pc()
     res = mpc.step(cur, max_attempts=S.MAX_ATTEMPTS); torch.cuda.synchronize(); s1 = pc()
@@ -857,9 +993,9 @@ for k in range(N):
                         sg = GL / vg; sc *= sg; qm = cur.position.reshape(-1).cpu().numpy(); HQ[0] = qm + sg * (HQ[0] - qm); HQD[0] *= sg; HQDD[0] *= sg; LGUARD[0] += 1; KCAND[0] = None
             elif vmx > (min(SPEED_LIM, HGS["cap"]) if HGS is not None else SPEED_LIM):
                 sc = (min(SPEED_LIM, HGS["cap"]) if HGS is not None else SPEED_LIM) / vmx; qm = cur.position.reshape(-1).cpu().numpy(); HQ[0] = qm + sc * (HQ[0] - qm); HQD[0] *= sc; HQDD[0] *= sc
-        for i in range(min(args.k, len(HT_NP))):
+        for i in range(min(PLAN_K, len(HT_NP))):   # (plan 1202) PLAN_K = --k unless --plan-pub
             p = RosJTP(); p.positions = [float(x) for x in HQ[i]]; p.velocities = [float(x) for x in HQD[i]]; p.accelerations = [float(x) for x in HQDD[i]]
-            ns = int(round(float(HT_NP[i] - (HT_NP[0] if C6 else 0.0)) * 1e9)); p.time_from_start = RosDuration(sec=ns // 1000000000, nanosec=ns % 1000000000); jm.points.append(p)
+            ns = int(round(float(HT_NP[i] - (HT_NP[0] if (C6 and not args.plan_pub) else 0.0)) * 1e9)); p.time_from_start = RosDuration(sec=ns // 1000000000, nanosec=ns % 1000000000); jm.points.append(p)
         sq, sqd, sqdd = HQ[0], HQD[0], HQDD[0]; _PLAN = HQ   # (filter) _PLAN: horizon for --out-lpf blend
     else:
         qm = cur.position.reshape(-1).cpu().numpy(); p = RosJTP(); p.positions = [float(x) for x in qm]; p.velocities = [0.0] * NJ; p.accelerations = [0.0] * NJ
@@ -892,7 +1028,11 @@ for k in range(N):
     if args.lim_ref == "cmd":   # (filter)
         LPREV[0] = np.asarray(sq, float).copy()
         KPREV[0] = KCAND[0][0] if (KCAND[0] is not None and np.allclose(LPREV[0], KCAND[0][1], rtol=0, atol=1e-9)) else None; KCAND[0] = None
-    if STALE > 0:   # (real_prep4) newest receive time just before publishing
+    if args.pub_fix_ms > 0:   # (final 1202) hold the publish until slot + P (even intervals); a longer step goes at once
+        _pw = sched + args.pub_fix_ms * 1e-3 - pc()
+        if _pw > 0:
+            time.sleep(_pw); R["pf_wait_ms"][k] = _pw * 1e3
+    if STALE > 0:   # (runs) newest receive time just before publishing
         _pa = pc() - (SB[17] if (SHM is not None and len(SB) > 17) else LAST[1]); R["pub_age"][k] = _pa
         if _pa > STALE:
             STOP.update(reason="stale joint state before publish", step=k, wall=time.time(), age_ms=_pa * 1000); break
@@ -900,7 +1040,22 @@ for k in range(N):
         STOP.update(reason="SIGINT", step=k, wall=time.time(), age_ms=(pc() - LAST[1]) * 1000); break
     if C6:
         _ns = time.time_ns(); jm.header.stamp.sec = _ns // 1000000000; jm.header.stamp.nanosec = _ns % 1000000000
+    if args.plan_pub:   # (plan 1202) the plan time origin = the joint state used
+        _s = int(np.floor(PLAN_JS)); jm.header.stamp.sec = _s; jm.header.stamp.nanosec = min(int(round((PLAN_JS - _s) * 1e9)), 999999999)
     pub.publish(jm); tp = pc(); tpn = time.time_ns()
+    if args.e2e_echo:   # (night1130 e2e) [step, t_pub_main, t_js_ctrl, d_js_to_pub, d_cap_to_pub]; human stamp = the one the step pumped
+        _hs = HUMAN.last_stamp_ns if (HUMAN_ON and HUMAN.last_stamp_ns is not None) else None
+        _e2 = [float(k), tpn * 1e-9, float(E2E_JS[1]), float(tp - E2E_JS[0]), (tpn - _hs) * 1e-9 if _hs is not None else float("nan")]
+        R["e2e_js_stamp"][k] = _e2[2]; R["e2e_js_to_pub"][k] = _e2[3]; R["e2e_cap_to_pub"][k] = _e2[4]; R["e2e_use_wall"][k] = tpn * 1e-9 - (tp - a)
+        if _hs is not None:
+            R["e2e_h_stamp"][k] = _hs * 1e-9; R["e2e_h_recv"][k] = HUMAN.latest[2] * 1e-9
+        if E2E_PUB is not None:
+            _em = Float64MultiArray(); _em.data = _e2; E2E_PUB.publish(_em)
+    if args.plan_pub:   # (plan 1202) record the published plan (after publishing)
+        R["plan_pub_n"][k] = len(jm.points); R["plan_pub_stamp"][k] = jm.header.stamp.sec + jm.header.stamp.nanosec * 1e-9
+        for _i, _p in enumerate(jm.points[:NPLAN]):
+            R["plan_pub_q"][k, _i] = _p.positions; R["plan_pub_qd"][k, _i] = _p.velocities; R["plan_pub_qdd"][k, _i] = _p.accelerations
+            R["plan_pub_tfs"][k, _i] = _p.time_from_start.sec + _p.time_from_start.nanosec * 1e-9
     # goal switching on the measured state
     kin = KIN0[0] if (args.reuse_fk and KIN0[0] is not None) else mpc.rollout_fn.compute_kinematics(cur); ee = kin.ee_pos_seq.reshape(-1, 3)[0]; qq = kin.ee_quat_seq.reshape(-1, 4)[0]
     if HUMAN_ON and args.hsel != "off":   # (OVERNIGHT_H1) robot spheres at the measured joints for the next selection; mask of this step
@@ -936,7 +1091,7 @@ for k in range(N):
     R["feasible"][k] = int(feas); R["sent_q"][k] = sq; R["sent_qd"][k] = sqd; R["sent_qdd"][k] = sqdd; R["meas_q"][k] = cur.position.reshape(-1).cpu().numpy(); R["t_pub_ns"][k] = tpn; R["goal_idx"][k] = goal_idx
 if args.skip_late and not STOP and N_RUN < N:   # (H2) fewer steps than slots
     N = N_RUN; R = {kk: vv[:N] for kk, vv in R.items()}
-if STOP:   # (real_prep4) keep only the published steps
+if STOP:   # (runs) keep only the published steps
     log(f"STOP: {STOP['reason']}, step {STOP['step']}, age {STOP['age_ms']:.1f} ms, wall {STOP['wall']:.6f}, last published step {STOP['step'] - 1}; nothing more is sent")
     N = STOP["step"]; R = {kk: vv[:N] for kk, vv in R.items()}
 ex.shutdown(); node.destroy_node(); rclpy.shutdown()
@@ -991,7 +1146,7 @@ if HRECL is not None:   # (H2 rec) <out>_human.npz
     log(f"(H2 rec) {HREC_INFO}")
 _HM = {k_: np.array(v_) for k_, v_ in HMETA.items()} if HUMAN_ON else {}   # (kgain) human cost meta
 np.savez(args.out + "_steps.npz", **R, **({"plan_t": HT_NP[:NPLAN].astype(np.float32)} if args.rec_plan else {}), horizon_t=HT_NP, joint_names=np.array(NAMES), k=args.k, profile=args.profile, **_HM)
-if N < 3:   # (real_prep4) stopped before 3 published steps: short summary only
+if N < 3:   # (runs) stopped before 3 published steps: short summary only
     json.dump(dict(profile=args.profile, link=args.link, js_topic=args.js_topic, steps=N, stale_ms=args.stale_ms, stop=STOP or None, js_received=NRECV[0]), open(args.out + "_summary.json", "w"), indent=1)
     np.savez(args.out + "_steps.npz", **R, **_HM); log(f"only {N} steps published; short summary"); sys.exit(0)
 solve = (R["t_solve1"] - R["t_solve0"]) * 1000; comp = (R["t_pub"] - R["t_start"]) * 1000; late = (R["t_pub"] - R["t_sched"]) * 1000; per = np.diff(R["t_pub_ns"]) / 1e6
@@ -1046,6 +1201,8 @@ if HUMAN_ON:   # (H1) human summary
                        max_segment=_segn[int(R["hf_seg"][_fk])] if R["hf_seg"][_fk] >= 0 else None, mean=float(np.nanmean(R["hf_val"])),
                        steps_on=int((np.nan_to_num(R["hf_val"]) > 0).sum()), steps_inside_wall=int((np.nan_to_num(R["hf_val"]) >= args.hf_wt - 1e-6).sum()) if args.hf_wt > 0 else None)
         S_["human"]["field"] = _hf; log(f"(H2 field) {_hf}")
+    if FA_INFO is not None:   # (field A) only when on (an off run has the summary as before)
+        S_["human"]["field_a"] = FA_INFO
     if JF is not None:   # (H2 jf)
         _jt0 = R["t_pub_ns"][0] / 1e9 if N else 0.0
         S_["human"]["jump_filter"] = dict(JF.describe(), **(JF.counters() if hasattr(JF, "counters") else {}), frames_seen=JF.n_seen, rejected=JF.n_rejected,
@@ -1078,6 +1235,19 @@ S_.update(step_split_ms=dict(   # (OVERNIGHT_H1) per step: total = start -> publ
     after_publish=_pc((R["t_end"] - R["t_pub"]) * 1000)))
 S_.update(skip_late=args.skip_late, skipped_slots=SKIP["slots"], skip_events=SKIP["events"], late_at_start_max_ms=SKIP["late_max"] * 1000 if args.skip_late else None,
           mppi_particles=int(SET.get("mppi_particles", 0) or 0) or 400, mppi_iters=int(SET.get("mppi_iters", 0) or 0) or 5, step_compute_p50_ms=float(np.median(comp)))   # (H2)
+if args.pub_fix_ms > 0:   # (final 1202) fixed publish time summary
+    _pf = R["pf_wait_ms"]; S_["pub_fix"] = dict(ms=args.pub_fix_ms, held_steps=int((_pf > 0).sum()), held_pct=float(100 * (_pf > 0).mean()),
+                                               hold_p50_ms=float(np.median(_pf[_pf > 0])) if (_pf > 0).any() else 0.0)
+if PL is not None:   # (sync 1202) phase lock summary
+    _ls = PL["lock_step"]; _w = R["pl_wait_ms"][max(_ls, 0):]; _w = _w[np.isfinite(_w)]; _iv = np.diff(R["t_pub_ns"][max(_ls, 0):]) / 1e6
+    _q = lambda v: dict(p50=float(np.percentile(v, 50)), p95=float(np.percentile(v, 95)), p99=float(np.percentile(v, 99)), min=float(v.min()), max=float(v.max())) if len(v) else None
+    S_["phase_lock"] = dict(lock_step=int(_ls), lock_time_s=float(_ls * DT) if _ls >= 0 else None, offset_end_ms=PL["off"] * 1e3, margin_end_ms=PL["margin"] * 1e3,
+                            hold_steps=int(R["pl_hold"].sum()), wait_after_lock_ms=_q(_w), interval_after_lock_ms=_q(_iv), adj_abs_max_ms=float(np.nanmax(np.abs(R["pl_adj_ms"]))),
+                            params=dict(margin_ms=args.pl_margin_ms, margin_pad_ms=args.pl_margin_pad_ms, max_ms=args.pl_max_ms, int_min_ms=args.pl_int_min_ms, int_max_ms=args.pl_int_max_ms,
+                                        hold_ms=args.pl_hold_ms, gain=args.pl_gain))
+    log(f"(sync) phase lock: locked at step {_ls}, wait after lock {S_['phase_lock']['wait_after_lock_ms']}, interval {S_['phase_lock']['interval_after_lock_ms']}")
+if int(SET.get("mppi_horizon", 0) or 0) > 0:   # (tune_a 1125) only with the profile key
+    S_.update(mppi_horizon=int(SET["mppi_horizon"]), mppi_horizon_used=int(mpc.solver.optimizers[0].horizon))
 if REC_GE or args.mpc_override:   # (filter) summary
     def _hf(q):
         q = np.asarray(q, np.float64)

@@ -18,7 +18,7 @@ MPC(`main_pc/goal1/scripts/rp2_mpc_rt.py --human shm`)는 사람을 **부위별 
 ## 1. 전달 방식
 
 - **ROS 2 토픽**: `/effmass/human_inertia_state`, QoS best effort, depth 5, volatile. ROS 도메인은 사람 데이터를 보내는 쪽의 도메인(기본 `ROS_DOMAIN_ID=30`, `ROS_LOCALHOST_ONLY=1`)이다. MPC 와 로봇 링크는 다른 도메인을 쓴다.
-- **relay** (`main_pc/goal1/real_prep5/rp5_human_relay.py`): 토픽을 받아 공유 메모리의 레코드 하나를 덮어쓴다(대기열 없음, 최신 1개). 블록을 만들고 끝날 때 지운다.
+- **relay** (`main_pc/goal1/real/rp5_human_relay.py`): 토픽을 받아 공유 메모리의 레코드 하나를 덮어쓴다(대기열 없음, 최신 1개). 블록을 만들고 끝날 때 지운다.
 - **MPC**: 60 Hz 스텝마다 레코드를 한 번 복사한다(seqlock). 새 레코드가 없으면 마지막 것을 계속 쓴다.
 
 ## 2. 공유 메모리 레코드 (float64[509], seqlock)
@@ -84,13 +84,13 @@ MPC(`main_pc/goal1/scripts/rp2_mpc_rt.py --human shm`)는 사람을 **부위별 
 
 ## 합성 사람으로 실행해 보기
 
-`main_pc/goal1/real_prep5/rp5_synth_human.py` 는 카메라 없이 공유 메모리 레코드를 직접 쓴다(같은 형식, `--rate` Hz). 사람 한 명의 상태 하나를 강체로 옮겨 정면·옆·흔들기 동작을 만든다. 입력(`--cap`)은 위 형식의 상태를 담은 npz 다(키 `com_position` (N, 57), `com_velocity` (N, 57), `inv_inertia` (N, 171), `shape_p0`, `shape_p1` (N, 72), `shape_radius`, `shape_segment`, `shape_type` (N, 24); N 프레임 중 하나를 쓴다). 실제 사람에게서 잰 상태 파일은 개인 데이터라 넣지 않았다. relay 가 쓴 공유 메모리 레코드를 한 번 저장하거나(실물 실행의 `--rec-human 1` 기록에도 같은 필드가 있다), 위 형식으로 직접 만든 상태를 쓴다.
+`main_pc/goal1/real/rp5_synth_human.py` 는 카메라 없이 공유 메모리 레코드를 직접 쓴다(같은 형식, `--rate` Hz). 사람 한 명의 상태 하나를 강체로 옮겨 정면·옆·흔들기 동작을 만든다. 입력(`--cap`)은 위 형식의 상태를 담은 npz 다(키 `com_position` (N, 57), `com_velocity` (N, 57), `inv_inertia` (N, 171), `shape_p0`, `shape_p1` (N, 72), `shape_radius`, `shape_segment`, `shape_type` (N, 24); N 프레임 중 하나를 쓴다). 실제 사람에게서 잰 상태 파일은 개인 데이터라 넣지 않았다. relay 가 쓴 공유 메모리 레코드를 한 번 저장하거나(실물 실행의 `--rec-human 1` 기록에도 같은 필드가 있다), 위 형식으로 직접 만든 상태를 쓴다.
 
 ```
-python3 main_pc/goal1/real_prep5/rp5_synth_human.py --cap <state.npz> --shm-name rp5_human --rate 30    # 동작·시각 옵션은 파일 머리 설명 참고
+python3 main_pc/goal1/real/rp5_synth_human.py --cap <state.npz> --shm-name rp5_human --rate 30    # 동작·시각 옵션은 파일 머리 설명 참고
 # 다른 터미널: MPC 를 --human shm --human-shm rp5_human 로 실행 (가짜 로봇: rp4_run.sh / real_run.sh --fake)
 ```
 
 ## 기록 재생
 
-실물 실행에서 `rp2_mpc_rt.py --rec-human 1` 로 남긴 사람 기록(`<이름>_human.npz`)은 `main_pc/goal1/real_prep5/h2cost/rp5_replay_human.py --replay <파일> --shm-name <이름> --start-log <MPC 로그>` 로 같은 시각에 다시 공유 메모리에 쓸 수 있다. 같은 사람 동작을 두 방식에 넣는 짝 비교에 쓴다.
+실물 실행에서 `rp2_mpc_rt.py --rec-human 1` 로 남긴 사람 기록(`<이름>_human.npz`)은 `main_pc/goal1/real/replay/rp5_replay_human.py --replay <파일> --shm-name <이름> --start-log <MPC 로그>` 로 같은 시각에 다시 공유 메모리에 쓸 수 있다. 같은 사람 동작을 두 방식에 넣는 짝 비교에 쓴다.

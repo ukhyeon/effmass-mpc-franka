@@ -1,0 +1,7 @@
+<library path="fr3_mpc_bridge">
+  <class name="fr3_mpc_bridge/MpcTargetController"
+         type="fr3_mpc_bridge::MpcTargetController"
+         base_class_type="controller_interface::ControllerInterface">
+    <description>MPC 관절 목표(약 60 Hz)를 1 kHz 관절 임피던스 토크로 잇는 컨트롤러</description>
+  </class>
+</library>

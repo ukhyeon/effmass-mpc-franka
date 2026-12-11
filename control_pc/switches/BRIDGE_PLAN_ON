@@ -1,0 +1,5 @@
+plan_mode: A2
+plan_lead: 0.1
+plan_p0v: true
+ruckig_velocity_fit: 2
+ruckig_post_filter: 18

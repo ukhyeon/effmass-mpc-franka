@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- C-6 T2 (2026-11-19 draft): the two participant profiles of the two-context gateway (c6_gateway_node).
+     Not default profiles: the gateway loads this file (C6_FASTDDS_XML) and makes each profile the Fast DDS factory
+     default just before it creates the first node of that context. Do NOT use it as FASTRTPS_DEFAULT_PROFILES_FILE.
+     WIRED_IP = this PC on the link to the main PC, MAIN_IP = the main PC (filled by make_t2_profiles.sh). c6_net also lists the main PC as an initial peer: in T1b the network-side participant had no multicast receive socket, so discovery must not rely on multicast.
+       c6_ctrl : control side, bridge's domain. UDP on 127.0.0.1 only + SHM (= T1 "v_lo", which found the
+                 ROS_LOCALHOST_ONLY=1 bridge processes).
+       c6_net  : network side, domain 42. UDP on the wired card and 127.0.0.1 (tools on this PC), SHM, and the unicast
+                 locators written out (= T1 "v_explicit"): with a non-loopback address in the whitelist Fast DDS
+                 otherwise stops announcing 127.0.0.1. Not eno1 (robot, <CTRL_PC_ROBOT_NET>) and not Wi-Fi (wlp4s0). -->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>c6_ctrl_udp</transport_id>
+      <type>UDPv4</type>
+      <interfaceWhiteList>
+        <address>127.0.0.1</address>
+      </interfaceWhiteList>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>c6_ctrl_shm</transport_id>
+      <type>SHM</type>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>c6_net_udp</transport_id>
+      <type>UDPv4</type>
+      <interfaceWhiteList>
+        <address>WIRED_IP</address>
+        <address>127.0.0.1</address>
+      </interfaceWhiteList>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>c6_net_shm</transport_id>
+      <type>SHM</type>
+    </transport_descriptor>
+  </transport_descriptors>
+
+  <participant profile_name="c6_ctrl">
+    <rtps>
+      <useBuiltinTransports>false</useBuiltinTransports>
+      <userTransports>
+        <transport_id>c6_ctrl_shm</transport_id>
+        <transport_id>c6_ctrl_udp</transport_id>
+      </userTransports>
+      <builtin>
+        <initialPeersList>
+          <locator><udpv4><address>127.0.0.1</address></udpv4></locator>
+        </initialPeersList>
+      </builtin>
+    </rtps>
+  </participant>
+
+  <participant profile_name="c6_net">
+    <rtps>
+      <useBuiltinTransports>false</useBuiltinTransports>
+      <userTransports>
+        <transport_id>c6_net_shm</transport_id>
+        <transport_id>c6_net_udp</transport_id>
+      </userTransports>
+      <defaultUnicastLocatorList>
+        <locator><udpv4><address>127.0.0.1</address></udpv4></locator>
+        <locator><udpv4><address>WIRED_IP</address></udpv4></locator>
+      </defaultUnicastLocatorList>
+      <builtin>
+        <metatrafficUnicastLocatorList>
+          <locator><udpv4><address>127.0.0.1</address></udpv4></locator>
+          <locator><udpv4><address>WIRED_IP</address></udpv4></locator>
+        </metatrafficUnicastLocatorList>
+        <initialPeersList>
+          <locator><udpv4><address>127.0.0.1</address></udpv4></locator>
+          <locator><udpv4><address>MAIN_IP</address></udpv4></locator>
+        </initialPeersList>
+      </builtin>
+    </rtps>
+  </participant>
+</profiles>

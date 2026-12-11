@@ -1,9 +1,13 @@
+# Design memo (public repo, 2026-12)
+# Role: joint-state receiver in its own process; hands the newest state to the MPC through shared memory.
+# In/out: sensor_msgs/JointState on the link -> shared memory block read by rp2_mpc_rt.py.
+# Why: a slow ROS callback in the MPC process would delay the solve; a separate process keeps the MPC loop free.
 """rp2_js_relay.py - real_prep2 test (a): joint-state receiver in its own process. Subscribes to sensor_msgs/JointState on --js-topic
 (QoS depth 1) and overwrites one record in POSIX shared memory --shm-name (no queue): float64[17] = seq, header stamp (s), receive wall
 time (s, time.time), q fr3_joint1..7, qd fr3_joint1..7. seq is odd while the record is written (seqlock); a reader copies the record and
 accepts it only if seq is even and unchanged. Creates the block, removes it on exit. Stops after --duration s or a stop file.
 Run with system python and ROS_LOCALHOST_ONLY=1 (goal1/scripts/g1_run_human.sh py).
-real_prep4 (2026-11-19): the record has one more value, index 17 = receive time on time.monotonic() (readers of the old 17 values are
+runs (2026-11-19): the record has one more value, index 17 = receive time on time.monotonic() (readers of the old 17 values are
 not affected). --js-qos best_effort (depth 1, as the c6 gateway / traj_sender.py; default reliable depth 1 as before); goal1/scripts/rp4_run.sh
 gives it the c6 ROS environment."""
 import argparse, os, time

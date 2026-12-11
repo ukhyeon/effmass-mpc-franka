@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# rp4_run.sh <net> <name> [duration_s] - real_prep4 (2026-11-19): Isaac-free MPC (rp2_mpc_rt.py) on the two-PC link to the control-PC gateway.
+# Design memo (public repo, 2026-12)
+# Role: starts the MPC program and the joint-state relay on the two-PC link (FastDDS profile of the main PC, ROS domain of the link).
+# In/out: link name, run name, seconds -> rp2_mpc_rt.py + rp2_js_relay.py (+ rp2_fake_robot.py for --fake) with the logs in goal1/runs.
+# Why: real_run.sh and manual tests start the MPC the same way.
+# rp4_run.sh <net> <name> [duration_s] - runs (2026-11-19): Isaac-free MPC (rp2_mpc_rt.py) on the two-PC link to the control-PC gateway.
 #   net c6   : ROS_DOMAIN_ID 42, ROS_LOCALHOST_ONLY 0, RMW_IMPLEMENTATION rmw_fastrtps_cpp,
 #              FASTRTPS_DEFAULT_PROFILES_FILE ${FASTDDS_MAIN_PC_XML:-${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/config/fastdds_main_pc.xml} (holds the PC addresses; not copied into the repo).
 #              Starts the relay and the MPC only; the control-PC gateway publishes /c6/joint_states and reads /mpc/joint_trajectory.
@@ -8,13 +12,13 @@
 #              Env FAKE_STOP_AFTER (s; the fake robot stops publishing joint states then; default 0 = never), TAU_MS (default 10).
 #   Both processes get the same ROS environment: the relay (rp2_js_relay.py, system python, /opt/ros/humble) and the MPC (Isaac python via
 #   env_check/scripts/run_isaac_ros.sh with RIR_* variables). MPC: --link c6 --js-source shm --stale-ms 50, profile real_slowc_acc10.yml, K 1,
-#   --acc-clip 1, --warm-reset 1; env MPC_EXTRA adds options. Env MPC_PROFILE (2026-11-20): profile yml instead of real_slowc_acc10.yml. Results goal1/real_prep4/<name>_* (OUT_DIR to change).
-#   Env SCENE_JSON: scene (goals, start configuration); default goal1/real_prep5/demo/scene_C1k_rp5floor.json (the c1k scene of real_run.sh) (real_prep4 2026-11-20:
+#   --acc-clip 1, --warm-reset 1; env MPC_EXTRA adds options. Env MPC_PROFILE (2026-11-20): profile yml instead of real_slowc_acc10.yml. Results goal1/runs/<name>_* (OUT_DIR to change).
+#   Env SCENE_JSON: scene (goals, start configuration); default goal1/real/scenes/scene_C1k_rp5floor.json (the c1k scene of real_run.sh) (runs 2026-11-20:
 #   scene_AB_ym.json = the same goals turned -90 deg about the base z axis, rp4_scene_ym.py).
 #   Refuses to start while an Isaac / MPC process is running.
 set -u
 NET=${1:?net c6|local}; NAME=${2:?name}; DUR=${3:-60}
-GG=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1; SC=$GG/scripts; OUT=${OUT_DIR:-$GG/real_prep4}; mkdir -p $OUT
+GG=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1; SC=$GG/scripts; OUT=${OUT_DIR:-$GG/runs}; mkdir -p $OUT
 PROFILE_XML=${FASTDDS_MAIN_PC_XML:-${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/config/fastdds_main_pc.xml}
 case "$NET" in
   c6)    DOM=42; LOC=0; XML=$PROFILE_XML; [[ -f $XML ]] || { echo "no profile $XML"; exit 2; } ;;
@@ -27,7 +31,7 @@ ROSENV=(env -i HOME="$HOME" USER="${USER:-$(id -un)}" LANG=C.UTF-8 PATH=/usr/loc
         ROS_LOG_DIR="${EFFMASS_ROOT:-$HOME/effmass_mpc}/env_check/ros_log" ROS_DOMAIN_ID=$DOM ROS_LOCALHOST_ONLY=$LOC RMW_IMPLEMENTATION=rmw_fastrtps_cpp)
 [[ -n $XML ]] && ROSENV+=(FASTRTPS_DEFAULT_PROFILES_FILE="$XML")
 syspy() { "${ROSENV[@]}" bash -c 'cd "$HOME"; set +u; source /opt/ros/humble/setup.bash; set -u; exec /usr/bin/python3 "$@"' _ "$@"; }
-SJ=${SCENE_JSON:-$GG/real_prep5/demo/scene_C1k_rp5floor.json}; [[ -f $SJ ]] || { echo "no scene $SJ"; exit 2; }
+SJ=${SCENE_JSON:-$GG/real/scenes/scene_C1k_rp5floor.json}; [[ -f $SJ ]] || { echo "no scene $SJ"; exit 2; }
 echo "net $NET: domain $DOM, localhost_only $LOC, profile ${XML:-none}, scene $SJ" | tee $OUT/${NAME}_net.txt
 FP=""
 if [[ $NET == local ]]; then

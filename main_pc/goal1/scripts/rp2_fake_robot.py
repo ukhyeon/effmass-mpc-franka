@@ -1,3 +1,7 @@
+# Design memo (public repo, 2026-12)
+# Role: test robot without a simulator: applies the first point of each MPC trajectory and publishes the joint state.
+# In/out: /mpc/joint_trajectory -> JointState (optionally delayed) for rp2_js_relay.py.
+# Why: checks the MPC loop, timing and records on the main PC alone (real_run.sh --fake).
 """rp2_fake_robot.py - real_prep2 test robot (no simulator): takes the first point of each trajectory_msgs/JointTrajectory on
 --jt-topic as its joint target and publishes sensor_msgs/JointState (fr3_joint1..7) at --rate-hz (default 1000) on --js-topic.
   tau > 0: first-order lag q += (target - q) (1 - exp(-dt / tau)) per tick (dt = 1 / rate), velocity = (target - q) / tau
@@ -5,7 +9,7 @@
 Starts at --q0 (7 values, comma separated). Stops after --duration s, or 5 s after the last trajectory once one has arrived.
 Writes <out>_fake.npz: receive wall times and first-point positions of every trajectory, publish wall times (1 kHz ticks).
 Run with ROS_LOCALHOST_ONLY=1 (goal1/scripts/g1_run_human.sh py sets ROS_DOMAIN_ID 30, ROS_LOCALHOST_ONLY 1).
-real_prep4 options (defaults = as before): --jt-qos best_effort (depth 1, as the c6 gateway), --name-order gateway (joint names published
+runs options (defaults = as before): --jt-qos best_effort (depth 1, as the c6 gateway), --name-order gateway (joint names published
 as fr3_joint1,3,2,4..7 like the gateway), --stop-pub-after S (stop publishing joint states S s after start; trajectories are still
 received and recorded)."""
 import argparse, math, threading, time

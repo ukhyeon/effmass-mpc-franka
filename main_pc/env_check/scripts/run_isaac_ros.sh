@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Design memo (public repo, 2026-12)
+# Role: runs a script with Isaac Sim's python plus the ROS 2 Humble paths in a clean environment.
+# In/out: script + args -> the same process environment every time (EFFMASS_ROOT, HRC_WS passed through).
+# Why: the MPC needs Isaac's python packages and ROS at once; mixing the two by hand breaks numpy / rclpy.
 # run_isaac_ros.sh — run_isaac.sh 와 같은 깨끗한 환경(env -i)에 ROS 2 Humble 사용 경로만 더해 Isaac Python 을 실행한다.
 #
 #   사용법: ROS_METHOD=min|source run_isaac_ros.sh <script.py> [args...]
@@ -37,7 +41,7 @@ CLEAN_ENV=(
 )
 # (goal1 1-2d 2안, 2026-11-16) Isaac 안 numpy(OpenBLAS64 pthreads) LAPACK 호출 뒤 스레드 바쁜 대기 방지: BLAS·OpenMP 1스레드. 이 실행 환경에만 적용
 #   EFFMASS_THREADS1=0 이면 넣지 않음 (비교 측정용). warp 커널 캐시는 ${EFFMASS_ROOT:-$HOME/effmass_mpc}/cache/warp (기존 ~/.cache/warp 는 그대로 둠)
-# (real_prep4, 2026-11-19) opt-in ROS network for the two-PC link; unset = as before (domain 30, localhost only, default rmw, no profile)
+# (runs, 2026-11-19) opt-in ROS network for the two-PC link; unset = as before (domain 30, localhost only, default rmw, no profile)
 if [[ -n "${RIR_RMW:-}" ]]; then CLEAN_ENV+=(RMW_IMPLEMENTATION="$RIR_RMW"); fi
 if [[ -n "${RIR_FASTRTPS_PROFILE:-}" ]]; then CLEAN_ENV+=(FASTRTPS_DEFAULT_PROFILES_FILE="$RIR_FASTRTPS_PROFILE"); fi
 if [[ "${EFFMASS_THREADS1:-1}" == "1" ]]; then CLEAN_ENV+=(OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1); fi

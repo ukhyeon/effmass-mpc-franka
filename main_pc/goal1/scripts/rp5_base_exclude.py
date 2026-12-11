@@ -1,6 +1,10 @@
+# Design memo (public repo, 2026-12)
+# Role: exclusion zone around the robot base / cart for person candidates (the camera body tracking sometimes puts a body there).
+# In/out: candidate bodies + goal1/config/base_exclude.yaml -> kept bodies.
+# Why: a ghost body on the robot base would freeze the robot.
 """rp5_base_exclude.py - baseex (2026-11-24): robot base / cart exclusion zone for person candidates (the camera Body Tracking sometimes
 takes the robot on its cart as a person; nobody can stand on the cart). One rule, used by the sensing body choice
-(real_prep5/night/rp5_sensing_bodies.py, env RP5_BASE_EXCLUDE), the MPC human reader (rp2_mpc_rt.py --human-base-exclude) and the
+(real/night/rp5_sensing_bodies.py, env RP5_BASE_EXCLUDE), the MPC human reader (rp2_mpc_rt.py --human-base-exclude) and the
 visualisation (viz2/v5 mesh_v5.py, compose_single.py):
   a person candidate is dropped when its PELVIS (root) lies inside the box  x0 - margin <= x <= x1 + margin, y0 - margin <= y <= y1 + margin
   (world frame of goal1/config/camera_pose_rp5.yaml = hrc node world: floor z = 0, origin below the robot base centre, axes = robot base
@@ -55,8 +59,8 @@ def camera_rot(roll_deg, pitch_deg, yaw_deg):
 
 
 def load_extrinsics(path=None):
-    """camera depth -> colour (R, t m) of this device (goal1/real_prep5/exp1121/viz/calib/device_intr.json, from its factory calibration)"""
-    d = json.load(open(resolve(path or "goal1/real_prep5/exp1121/viz/calib/device_intr.json")))
+    """camera depth -> colour (R, t m) of this device (goal1/real/analysis/viz/calib/device_intr.json, from its factory calibration)"""
+    d = json.load(open(resolve(path or "goal1/real/analysis/viz/calib/device_intr.json")))
     return np.array(d["depth_to_colour_R"], float), np.array(d["depth_to_colour_t_m"], float)
 
 

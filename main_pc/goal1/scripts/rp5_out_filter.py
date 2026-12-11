@@ -1,4 +1,8 @@
-"""rp5_out_filter.py - real_prep5 (2026-11-20): causal smoothing of the 60 Hz MPC joint target stream (output side).
+# Design memo (public repo, 2026-12)
+# Role: causal smoothing of the 60 Hz joint target stream on the output side (optional, --out-lpf).
+# In/out: MPC targets -> smoothed targets.
+# Why: kept as a tested option; the official setting uses the reference speed limiter in rp2_mpc_rt.py instead.
+"""rp5_out_filter.py - real (2026-11-20): causal smoothing of the 60 Hz MPC joint target stream (output side).
 
 Why: the MPC targets carry sample-mean jitter of the sampling optimizer; half of the target acceleration is above 15 Hz while the
 motion itself is 1-3 Hz. The control-PC bridge turns that into torque ripple (noise). These filters act on the target sequence

@@ -1,3 +1,7 @@
+# Design memo (public repo, 2026-12)
+# Role: FR3 v2.1 inverse inertia per collision sphere and forward kinematics, numpy only.
+# In/out: joint angles -> sphere positions, 3x3 inverse inertia per sphere (robot effective mass along a direction).
+# Why: used on the CPU by the analysis and the scene tools without Pinocchio.
 """robot_inertia_np.py — FR3 v2.1 로봇 구별 3x3 역관성, numpy 만 (goal1 1-2d 결정 1, 안 C). Pinocchio 를 import 하지 않는다.
 
 정의는 robot_inertia.RobotInertia (Pinocchio, 1-2c) 와 같다:
@@ -8,7 +12,7 @@
   - 구 목록·순서는 RobotInertia 와 같음 (fr3v2_1_port.yml, collision_link_names 순서, attached_object 제외)
 시뮬레이션(Isaac)과 실기(목표 2)에서 이 구현을 공통으로 쓰고, Pinocchio(RobotInertia)는 오프라인 대조 기준으로 둔다.
 """
-import time
+import os, time
 import xml.etree.ElementTree as ET
 
 import numpy as np

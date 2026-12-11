@@ -1,3 +1,7 @@
+# Design memo (public repo, 2026-12)
+# Role: GPU kernel of the human cost: for every rollout sample, horizon step and robot sphere, distance, closest body part and effective masses (robot, person) to the person's capsules.
+# In/out: robot sphere positions / inertia + person capsules -> per-sphere distance, part id, m_r, m_h, need distance (torch tensors).
+# Why: the effective-mass rule needs these for all MPPI samples inside the 16.7 ms step; warp keeps it on the GPU.
 """g1_meff_gpu.py — 1-2d: MPC rollout 의 각 (후보 b, 시점 h, 로봇 구 s) 에서 사람 형상까지 거리·형상·분절·u·m_h·m_r·μ 를 GPU 로 계산.
 
   MeffInputs   : 고정 GPU 입력 텐서 (사람 분절 COM·속도·Λ_h⁻¹, 형상 24개, 로봇 구별 Λ_r⁻¹, 시간) + pinned 스테이징 → copy_(non_blocking)
@@ -19,8 +23,11 @@
     hfront>0 : + horizon 앞 hfront 스텝만 계산 (마지막 수단)
   CUDA graph 조건: 캡처 안 함수에서 호스트 데이터로 텐서를 만들지 않음(상수·인덱스는 미리 GPU 에), .item()/.cpu()/boolean mask/nonzero 없음,
     모든 크기 고정. torch 구현의 중간 결과는 그래프 메모리 풀에 잡힌다 (warp 구현은 중간 텐서 없음).
+  (field A 1125, tune_a) MeffChannel.set_field_a(on, d_wall, L0, kf, L_max, p): the arm parts (arm_segs) get a thin wall d_wall (no mass
+    term) and a risk field W (1 - (d - d_wall) / L)^p up to d_wall + L, L = clamp(L0 + kf x part excess, L0, L_max); fixed tensor apar
+    (CUDA graph: same address, values copied before capture). Default off = the code path before (rp2_mpc_rt.py --human-field-a).
 """
-import types
+import os, types
 
 import numpy as np
 import torch
@@ -217,6 +224,7 @@ def _warp():
                     par: wp.array(dtype=float), mode: wp.array(dtype=wp.int32), agg: wp.array(dtype=wp.int32), inv_iso: wp.array(dtype=float),
                     o_cost: wp.array(dtype=float), o_eta: wp.array(dtype=float), o_kc: wp.array(dtype=wp.int32), o_fb: wp.array(dtype=wp.int32),
                     mvec: wp.array(dtype=wp.vec3), fpar: wp.array(dtype=float), o_fld: wp.array(dtype=float), spar: wp.array(dtype=float),
+                    apar: wp.array(dtype=float),   # (field A) [on, d_wall, L0, kf, L_max, p, arm flag x 19]
                     sidx: wp.array(dtype=wp.int32), n_o: int):   # (robex 1124) thread -> robot sphere index (default all, in order), output stride
         tid = wp.tid()
         if noop == 1:
@@ -294,6 +302,10 @@ def _warp():
             if fpar[0] > 0.5:
                 fon = 1
                 ecap_e = 2.0 * ecap
+            aon = int(0)   # (field A) arm parts: wall d_wall, field up to d_wall + L
+            if apar[0] > 0.5:
+                aon = 1
+                ecap_e = wp.max(ecap_e, apar[1] + apar[4])
             k0 = int(0)
             k1 = n_shapes
             if agg[0] == 1:
@@ -309,6 +321,8 @@ def _warp():
                 dk = wp.length(q2 - c) - rad[kk] - x[3]
                 if dk < ecap_e:
                     eta = eta0
+                    ew = float(0.0)   # (field A) wall of this pair
+                    la = float(0.0)   # (field A) field range of this pair; 0 = old rule
                     if md >= 2:
                         tg = q2
                         if use_com == 1:
@@ -343,27 +357,46 @@ def _warp():
                             eta = wp.clamp(eta0 + pw * wp.max(wp.sqrt(muk / muref) - 1.0, 0.0), emin, emax)
                         else:
                             eta = wp.clamp(eta0 * wp.pow(muk / muref, pw), emin, emax)
+                        if aon == 1 and md >= 5:   # (field A) arm part: part excess of the mode -> field range L
+                            if apar[6 + sk2] > 0.5:
+                                ga = float(0.0)
+                                if md == 5:
+                                    ga = wp.max(wp.sqrt(muk * (inv_iso[sk2] + ark)) - 1.0, 0.0)
+                                else:
+                                    ga = wp.max(wp.sqrt(inv_iso[sk2] / wp.max(ahk, 1.0e-9)) - 1.0, 0.0)
+                                ew = apar[1]
+                                la = wp.clamp(apar[2] + apar[3] * ga, apar[2], apar[4])
+                    etw = eta   # wall thickness of the pair (old rule: eta)
+                    if la > 0.0:
+                        etw = ew
                     ck = float(0.0)
                     if dk < 0.0:
-                        ck = 0.5 * eta - dk
-                    elif dk < eta:
-                        ck = (eta - dk) * (eta - dk) * (0.5 / eta)
+                        ck = 0.5 * etw - dk
+                    elif dk < etw:
+                        ck = (etw - dk) * (etw - dk) * (0.5 / etw)
                     if fon == 0:
                         if ck > cbest:
                             cbest = ck
-                            ebest = eta
+                            ebest = etw
                             kbest = kk
                     else:
                         fl = float(0.0)
-                        if dk < eta:
-                            fl = fw
-                        elif dk < 2.0 * eta:
-                            zf = 1.0 - (dk - eta) / eta
-                            fl = fw * zf * zf
+                        if la > 0.0:   # (field A) W inside the wall, W (1 - (d - d_wall) / L)^p up to d_wall + L
+                            if dk < etw:
+                                fl = fw
+                            elif dk < etw + la:
+                                za = 1.0 - (dk - etw) / la
+                                fl = fw * wp.pow(za, apar[5])
+                        else:
+                            if dk < eta:
+                                fl = fw
+                            elif dk < 2.0 * eta:
+                                zf = 1.0 - (dk - eta) / eta
+                                fl = fw * zf * zf
                         ct = w * ck + fl
                         if ct > cbest:
                             cbest = ct
-                            ebest = eta
+                            ebest = etw
                             kbest = kk
                             fbest = fl
             if fon == 0:
@@ -385,6 +418,7 @@ def _warp():
                     par: wp.array(dtype=float), mode: wp.array(dtype=wp.int32), agg: wp.array(dtype=wp.int32), inv_iso: wp.array(dtype=float),
                     o_cost: wp.array(dtype=float), o_eta: wp.array(dtype=float), o_kc: wp.array(dtype=wp.int32), o_fb: wp.array(dtype=wp.int32),
                     mvec: wp.array(dtype=wp.vec3), fpar: wp.array(dtype=float), o_fld: wp.array(dtype=float), spar: wp.array(dtype=float),
+                    apar: wp.array(dtype=float),   # (field A) [on, d_wall, L0, kf, L_max, p, arm flag x 19]
                     sidx: wp.array(dtype=wp.int32), n_o: int,   # (robex 1124)
                       nact: wp.array(dtype=wp.int32)):
         tid = wp.tid()
@@ -464,6 +498,10 @@ def _warp():
             if fpar[0] > 0.5:
                 fon = 1
                 ecap_e = 2.0 * ecap
+            aon = int(0)   # (field A) arm parts: wall d_wall, field up to d_wall + L
+            if apar[0] > 0.5:
+                aon = 1
+                ecap_e = wp.max(ecap_e, apar[1] + apar[4])
             k0 = int(0)
             k1 = ns
             if agg[0] == 1:
@@ -479,6 +517,8 @@ def _warp():
                 dk = wp.length(q2 - c) - rad[kk] - x[3]
                 if dk < ecap_e:
                     eta = eta0
+                    ew = float(0.0)   # (field A) wall of this pair
+                    la = float(0.0)   # (field A) field range of this pair; 0 = old rule
                     if md >= 2:
                         tg = q2
                         if use_com == 1:
@@ -513,27 +553,46 @@ def _warp():
                             eta = wp.clamp(eta0 + pw * wp.max(wp.sqrt(muk / muref) - 1.0, 0.0), emin, emax)
                         else:
                             eta = wp.clamp(eta0 * wp.pow(muk / muref, pw), emin, emax)
+                        if aon == 1 and md >= 5:   # (field A) arm part: part excess of the mode -> field range L
+                            if apar[6 + sk2] > 0.5:
+                                ga = float(0.0)
+                                if md == 5:
+                                    ga = wp.max(wp.sqrt(muk * (inv_iso[sk2] + ark)) - 1.0, 0.0)
+                                else:
+                                    ga = wp.max(wp.sqrt(inv_iso[sk2] / wp.max(ahk, 1.0e-9)) - 1.0, 0.0)
+                                ew = apar[1]
+                                la = wp.clamp(apar[2] + apar[3] * ga, apar[2], apar[4])
+                    etw = eta   # wall thickness of the pair (old rule: eta)
+                    if la > 0.0:
+                        etw = ew
                     ck = float(0.0)
                     if dk < 0.0:
-                        ck = 0.5 * eta - dk
-                    elif dk < eta:
-                        ck = (eta - dk) * (eta - dk) * (0.5 / eta)
+                        ck = 0.5 * etw - dk
+                    elif dk < etw:
+                        ck = (etw - dk) * (etw - dk) * (0.5 / etw)
                     if fon == 0:
                         if ck > cbest:
                             cbest = ck
-                            ebest = eta
+                            ebest = etw
                             kbest = kk
                     else:
                         fl = float(0.0)
-                        if dk < eta:
-                            fl = fw
-                        elif dk < 2.0 * eta:
-                            zf = 1.0 - (dk - eta) / eta
-                            fl = fw * zf * zf
+                        if la > 0.0:   # (field A) W inside the wall, W (1 - (d - d_wall) / L)^p up to d_wall + L
+                            if dk < etw:
+                                fl = fw
+                            elif dk < etw + la:
+                                za = 1.0 - (dk - etw) / la
+                                fl = fw * wp.pow(za, apar[5])
+                        else:
+                            if dk < eta:
+                                fl = fw
+                            elif dk < 2.0 * eta:
+                                zf = 1.0 - (dk - eta) / eta
+                                fl = fw * zf * zf
                         ct = w * ck + fl
                         if ct > cbest:
                             cbest = ct
-                            ebest = eta
+                            ebest = etw
                             kbest = kk
                             fbest = fl
             if fon == 0:
@@ -585,6 +644,8 @@ class MeffChannel:
         self._other = dict(eta0=None, p=None)
         self.arm_segs = tuple(ARM_SEGS); self.iso_override = {}   # (shoulder 1124) default = ARM_PARTS, ISO masses of iso_15066.json (set_parts)
         self.fpar = torch.zeros(2, dtype=torch.float32, device=dev); self._fpar_c = torch.zeros(2, dtype=torch.float32).pin_memory()   # (H2 field) [on, W]
+        self.apar = torch.zeros(6 + N_SEG, dtype=torch.float32, device=dev); self._apar_c = torch.zeros(6 + N_SEG, dtype=torch.float32).pin_memory()   # (field A)
+        self._fa = None   # (field A) parameters of set_field_a; None = off (apar stays 0)
         self._par_c = torch.zeros(6, dtype=torch.float32).pin_memory(); self._mode_c = torch.zeros(1, dtype=torch.int32).pin_memory(); self._agg_c = torch.zeros(1, dtype=torch.int32).pin_memory()
         self.optimizers, self.info = [], []
         for i, opt in enumerate(mpc.solver.optimizers):
@@ -653,6 +714,8 @@ class MeffChannel:
             sp[N_SEG + g] = cur[3] if (arm or op is None) else op
             sp[2 * N_SEG + g] = cur[4] if (arm or oe is None) else oe
         self.spar.copy_(self._spar_c, non_blocking=True)
+        if self._fa is not None:   # (field A) arm flags follow set_parts (it calls set_cost)
+            self._apar_put()
         if mode is not None:
             self._mode_c[0] = modes[mode]; self.mode.copy_(self._mode_c, non_blocking=True)
         if agg is not None:
@@ -687,6 +750,18 @@ class MeffChannel:
         """(H2 field) effective-mass risk field: on 1 = outer hill W (1 - (d - eta) / eta)^2 for eta <= d < 2 eta, W + wall inside eta"""
         self._fpar_c.copy_(torch.tensor([1.0 if on else 0.0, float(W)], dtype=torch.float32)); self.fpar.copy_(self._fpar_c, non_blocking=True)
 
+    def set_field_a(self, on=0, d_wall=0.03, L0=0.10, kf=0.10, L_max=0.25, p=2.0):
+        """(field A) arm parts (arm_segs): wall d_wall with no mass term, risk field W (1 - (d - d_wall) / L)^p for d_wall <= d < d_wall + L,
+        W inside the wall, L = clamp(L0 + kf x part excess, L0, L_max) (part excess of the mode, gain_part / gain_part_h). Needs
+        set_field(1, W). Non-arm parts keep the old rule. Values -> fixed tensor apar (no new capture). on 0 = off."""
+        self._fa = dict(on=int(bool(on)), d_wall=float(d_wall), L0=float(L0), kf=float(kf), L_max=float(L_max), p=float(p)); self._apar_put()
+
+    def _apar_put(self):   # (field A) parameters + arm flag per segment -> apar
+        a = self._apar_c.numpy(); f = self._fa
+        a[:6] = [f["on"], f["d_wall"], f["L0"], f["kf"], f["L_max"], f["p"]]
+        a[6:] = [1.0 if g in self.arm_segs else 0.0 for g in range(N_SEG)]
+        self.apar.copy_(self._apar_c, non_blocking=True)
+
     def field_all(self, qa, n_act=N_SHAPES):
         """(H2 field) per (sphere, shape) wall and field cost at the query_all state qa (static shapes, depth margin as the kernel),
         only the first n_act shapes (Top-K order). Returns dict(total, field, eta) (N, 24) tensors (0 for inactive shapes)."""
@@ -708,8 +783,17 @@ class MeffChannel:
             eta = torch.clamp(eta0 * torch.pow(muk / muref, pw), emin, emax)
         else:
             eta = torch.full_like(dk, eta0)
-        ck = torch.where(dk < 0, 0.5 * eta - dk, torch.where(dk < eta, (eta - dk) ** 2 * (0.5 / eta), torch.zeros_like(dk)))
+        etw = eta
         fl = field_cost(dk, eta, float(fp[1])) if fp[0] > 0.5 else torch.zeros_like(dk)
+        if self._fa is not None and self._fa["on"] and md in (5, 6) and fp[0] > 0.5:   # (field A) arm parts, as the kernel
+            f = self._fa; W = float(fp[1]); arm = torch.as_tensor([g in self.arm_segs for g in range(N_SEG)], device=dk.device)[seg]
+            ga = (torch.sqrt(muk * (self.inv_iso[seg] + ar)) if md == 5 else torch.sqrt(self.inv_iso[seg] / ah.clamp_min(1e-9))) - 1.0
+            La = torch.clamp(f["L0"] + f["kf"] * torch.clamp(ga, min=0.0), f["L0"], f["L_max"])
+            etw = torch.where(arm, torch.full_like(dk, f["d_wall"]), eta)
+            za = torch.clamp(1.0 - (dk - etw) / La, min=0.0)
+            fa = torch.where(dk < etw, torch.full_like(dk, W), torch.where(dk < etw + La, W * torch.pow(za, f["p"]), torch.zeros_like(dk)))
+            fl = torch.where(arm, fa, fl)
+        ck = torch.where(dk < 0, 0.5 * etw - dk, torch.where(dk < etw, (etw - dk) ** 2 * (0.5 / etw), torch.zeros_like(dk)))
         act = (torch.arange(dk.shape[1], device=dk.device) < int(n_act))[None] & (self.inp.rad[None] > 0)
         if self.hx:   # (robex 1124) left-out robot spheres carry no human cost
             act = act & self.hx_keep_rows(dk.shape[0], dk.device)[:, None]
@@ -727,7 +811,7 @@ class MeffChannel:
                     **dict(zip(["w", "eta0", "muref", "p", "eta_min", "eta_max"], [float(x) for x in self.par.cpu()])))
 
     def pointers(self):
-        p = list(self.inp.pointers()) + [self.par.data_ptr(), self.mode.data_ptr(), self.agg.data_ptr(), self.inv_iso.data_ptr(), self.fpar.data_ptr(), self.spar.data_ptr(), self.sidx.data_ptr()]
+        p = list(self.inp.pointers()) + [self.par.data_ptr(), self.mode.data_ptr(), self.agg.data_ptr(), self.inv_iso.data_ptr(), self.fpar.data_ptr(), self.spar.data_ptr(), self.sidx.data_ptr(), self.apar.data_ptr()]
         for opt, d, c, o in self.optimizers:
             p += [v.data_ptr() for v in d.values()] + [c["ar_buf"].data_ptr()]
         return p
@@ -804,7 +888,7 @@ class MeffChannel:
                           wp.from_torch(d["mu"].view(-1)),
                           wp.from_torch(self.par), wp.from_torch(self.mode, dtype=wp.int32), wp.from_torch(self.agg, dtype=wp.int32), wp.from_torch(self.inv_iso),
                           wp.from_torch(d["cost"].view(-1)), wp.from_torch(d["eta"].view(-1)), wp.from_torch(d["kc"].view(-1), dtype=wp.int32), wp.from_torch(d["fb"].view(-1), dtype=wp.int32),
-                          wp.from_torch(I.mvec, dtype=wp.vec3), wp.from_torch(self.fpar), wp.from_torch(d["fld"].view(-1)), wp.from_torch(self.spar),
+                          wp.from_torch(I.mvec, dtype=wp.vec3), wp.from_torch(self.fpar), wp.from_torch(d["fld"].view(-1)), wp.from_torch(self.spar), wp.from_torch(self.apar),
                           wp.from_torch(self.sidx, dtype=wp.int32), self.S]   # (robex 1124)
                          + ([wp.from_torch(I.nact, dtype=wp.int32)] if self.shape_select else []),
                   stream=wp.stream_from_torch(sph_all.device))

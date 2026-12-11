@@ -1,5 +1,5 @@
 # real_slowc_i3.yml - OVERNIGHT_H1 choice (2026-11-20): real_slowc_acc10.yml (not changed) with MPPI iterations 5 -> 3 (samples 400, horizon 30,
-# speed limits and human cost unchanged). Use with rp2_mpc_rt.py --skip-late 1 --hsel topk --hsel-k 3 --hsel-every new (goal1/real_prep5/OVERNIGHT_H1.md).
+# speed limits and human cost unchanged). Use with rp2_mpc_rt.py --skip-late 1 --hsel topk --hsel-k 3 --hsel-every new (goal1/real/OVERNIGHT_H1.md).
 profile: real_slowc_i3
 date: 2026-11-20
 settings:

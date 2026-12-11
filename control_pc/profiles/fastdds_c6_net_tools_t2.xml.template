@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- C-6 T2 (2026-11-19 draft): default profile for the OTHER network-side processes on the control PC (traj_sender.py in
+     gateway mode, the network bag, ros2 CLI checks), domain 42. Same transports as c6_net in
+     fastdds_c6_gateway.xml.template. Applied with FASTRTPS_DEFAULT_PROFILES_FILE. WIRED_IP / MAIN_IP are filled by make_t2_profiles.sh.
+     Control-side processes (bridge launch, spawner, control bag, direct sender) keep ROS_LOCALHOST_ONLY=1, no file. -->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>c6_net_udp</transport_id>
+      <type>UDPv4</type>
+      <interfaceWhiteList>
+        <address>WIRED_IP</address>
+        <address>127.0.0.1</address>
+      </interfaceWhiteList>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>c6_net_shm</transport_id>
+      <type>SHM</type>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="c6_net_tools" is_default_profile="true">
+    <rtps>
+      <useBuiltinTransports>false</useBuiltinTransports>
+      <userTransports>
+        <transport_id>c6_net_shm</transport_id>
+        <transport_id>c6_net_udp</transport_id>
+      </userTransports>
+      <defaultUnicastLocatorList>
+        <locator><udpv4><address>127.0.0.1</address></udpv4></locator>
+        <locator><udpv4><address>WIRED_IP</address></udpv4></locator>
+      </defaultUnicastLocatorList>
+      <builtin>
+        <metatrafficUnicastLocatorList>
+          <locator><udpv4><address>127.0.0.1</address></udpv4></locator>
+          <locator><udpv4><address>WIRED_IP</address></udpv4></locator>
+        </metatrafficUnicastLocatorList>
+        <initialPeersList>
+          <locator><udpv4><address>127.0.0.1</address></udpv4></locator>
+          <locator><udpv4><address>MAIN_IP</address></udpv4></locator>
+        </initialPeersList>
+      </builtin>
+    </rtps>
+  </participant>
+</profiles>

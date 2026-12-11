@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
+# Design memo (public repo, 2026-12)
+# Role: one command for a real run: starts the MPC (rp4_run.sh) on the main PC and drives the control PC (run_real_step3.sh in its tmux session over ssh): home, step 5 live link, stop, result copy.
+# In/out: scene + MPC seconds + options -> goal1/runs/<name>_{steps.npz,summary.json,exp.json,...}; exit 0 / 7 / 9 (see the header).
+# Why: the same order every time (control PC ready before the MPC publishes, MPC stopped before the bridge), and every setting is written to _exp.json.
 # real_run.sh <scene: ab|ym|ymw|c1|c1k|c2|c3> <MPC seconds> [--fake] [--fast] [--smooth[=<m/s>]] - one command for a run on the control PC (2026-11-20).
-#   ab = goal1/real_prep5/scene_AB_rp5floor.json, ym = goal1/real_prep5/scene_AB_ym_rp5floor.json (floor fitted, real_prep5;
-#   ym = the same goals turned -90 deg, robot's right; ymw = goal1/real_prep5/scene_AB_ymw_rp5floor.json, ym widened: A x +0.40, B x -0.40).
-#   (2026-11-20 night) ym now uses goal1/real_prep5/scene_AB_ym_rp5floor_table.json = scene_AB_ym_rp5floor.json (kept) + the real robot
+#   ab = goal1/real/scene_AB_rp5floor.json, ym = goal1/real/scene_AB_ym_rp5floor.json (floor fitted, real;
+#   ym = the same goals turned -90 deg, robot's right; ymw = goal1/real/scene_AB_ymw_rp5floor.json, ym widened: A x +0.40, B x -0.40).
+#   (2026-11-20 night) ym now uses goal1/real/scene_AB_ym_rp5floor_table.json = scene_AB_ym_rp5floor.json (kept) + the real robot
 #   table as a solid box in the MPC world (plate robot_table_real: x, y -0.335 .. +0.335, top z 0, down to the floor; size / position:
-#   goal1/real_prep5/demo/make_scenes.py --table or the plate entry). Demo scenes (goal1/real_prep5/demo/, same table plate):
+#   goal1/real/scenes/make_scenes.py --table or the plate entry). Demo scenes (goal1/real/scenes/, same table plate):
 #   c1 = scene_C1_rp5floor.json, wide left-right A x +0.45 <-> B x -0.45 (y -0.55, z 0.3235); c2 = scene_C2_rp5floor.json, diagonal
 #   up-right (+0.35, -0.55, 0.45) <-> low-left (-0.35, -0.55, 0.15); c3 = scene_C3_rp5floor.json, pick-place cycle of 6 goals (MPC
 #   gets --goal-cycle 1). Result names and archive as for the other scenes (<real|fake>_<scene>_<MMDD_HHMMSS>).
@@ -20,7 +24,7 @@
 #      "waiting for targets" line in its run.log. (2026-11-20 waits: idle 5 -> 2 s; remote polls every 0.3 s instead of 1 s.)
 #   4. /c6/joint_states for 4 s (timeout -k 2 4; 10 s before 2026-11-20) with ros2 topic hz (daemon stopped before and after); not
 #      900-1100 per s -> the MPC is not started. With --human the human re-check (4 s) runs at the same time.
-#   5. rp4_run.sh c6 <name> <MPC seconds>, name = <real|fake>_<scene>_<MMDD_HHMMSS>, results goal1/real_prep4/<name>_*.
+#   5. rp4_run.sh c6 <name> <MPC seconds>, name = <real|fake>_<scene>_<MMDD_HHMMSS>, results goal1/runs/<name>_*.
 #   6. prints the main PC summary as soon as the MPC ends. Starts the control PC analysis of the bag (fake:
 #      real_step3_fake/analyze_step3_fake.py) as soon as its run.log shows the stop is done (bag closed: "remaining processes" line),
 #      while the control PC still checks the robot mode; then waits for its "end. result:" line and exit code, as before.
@@ -35,42 +39,42 @@
 #   in the result summary ("bridge  :" line). Without --fast and without --speed: --vel-scale 0.55 (2026-11-20 evening, was 0.30:
 #   1.6 x the joint speed demand 0.318 of spec in the no-human reference real_ym_1120_174138, rounded up to 0.05). The script waits for the "waiting for targets" line before the MPC starts (no fixed wait).
 #   --speed V / --speed=V (2026-11-20; no default): one MPC speed value, V 0.05..0.60 m/s (inside the bridge --vel-scale 0.90).
-#   The profile of this run (after --fast and the --human .h1_choice) is copied to goal1/real_prep4/<name>_profile.yml with
+#   The profile of this run (after --fast and the --human .h1_choice) is copied to goal1/runs/<name>_profile.yml with
 #   settings sphere_speed_limit = V and speed_cap_v = 0.8 x V (only these two lines changed, comments kept); the MPC gets the copy.
 #   The original profile and rp2_mpc_rt.py are not changed. With --smooth also --lim-v V (with --smooth=X, X must equal V).
 #   The plan line shows the copy path and the two values (profile -> copy).
 #   --speed with --human (2026-11-20 evening): allowed; the copy is made from the .h1_choice PROFILE. Without --fast the bridge
 #   --vel-scale (step 5) follows V: 1.6 x the joint speed demand at V (VS_K x V, of the FR3 joint speed specification; VS_K at the top,
-#   from replays of real_ym_1120_174451, goal1/real_prep5/filt/sp_table.py), rounded up to 0.05, within 0.30..0.90. With --fast: 0.90.
+#   from replays of real_ym_1120_174451, goal1/real/filt/sp_table.py), rounded up to 0.05, within 0.30..0.90. With --fast: 0.90.
 #   The result summary shows V, lim-v, the profile copy and the bridge vel-scale ("speed   :" line).
-#   --smooth[=V] (real_prep5 overnight filter, 2026-11-20): smoother MPC targets. The MPC sphere speed limiter scales the first point
+#   --smooth[=V] (real overnight filter, 2026-11-20): smoother MPC targets. The MPC sphere speed limiter scales the first point
 #   toward the previously sent point instead of the measured joints (rp2_mpc_rt.py --lim-ref cmd --lim-v V, added to env MPC_EXTRA), so
 #   the measured-joint noise no longer enters the target. V (m/s, commanded path) default 0.14, with --fast 0.28 = the speed the old
-#   limiter gave on the real robot (goal1/real_prep5/OVERNIGHT_FILTER.md). Without --smooth: as before.
+#   limiter gave on the real robot (goal1/real/OVERNIGHT_FILTER.md). Without --smooth: as before.
 #   Each run uses its own control-PC session folder (<RES>/<YYYYmmdd_HHMMSS>_main_<scene>) so that nothing is overwritten.
 #   --human (H2 prep, 2026-11-20; default off = as before): MPC with the live human input. The user starts sensing
-#   (goal1/real_prep5/rp5_sensing.sh) and the human node (goal1/scripts/g1_run_human.sh node ...) first, domain 30 localhost (camera,
-#   IMU correction); this script does not start them. Settings from goal1/real_prep5/.h1_choice (read as text, never executed;
+#   (goal1/real/rp5_sensing.sh) and the human node (goal1/scripts/g1_run_human.sh node ...) first, domain 30 localhost (camera,
+#   IMU correction); this script does not start them. Settings from goal1/real/.h1_choice (read as text, never executed;
 #   KEY=VALUE words: MPS=0|1, PROFILE=<yml>, FAST_PROFILE=<yml> (used with --fast), MPC_EXTRA="<rp2_mpc_rt.py options>",
 #   SKIP_LATE=0|1 (default 1), SENSING_MPS_THREADS=<1..100> (with MPS=1: the running sensing must have
 #   CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=<value>, i.e. started with RP5_MPS_THREADS=<value>, else stop); other words are ignored and
 #   listed). With --fast and a PROFILE but no FAST_PROFILE: stop (untested combination). MPC_EXTRA must not set --lim-* or
 #   --skip-late (set by --smooth / SKIP_LATE). No file: the profile above + --skip-late 1.
-#   MPS=1: the MPS daemon (goal1/real_prep5/rp5_mps.sh) must run and sensing must have started after it, else stop with the commands
+#   MPS=1: the MPS daemon (goal1/real/rp5_mps.sh) must run and sensing must have started after it, else stop with the commands
 #   (MPS is never switched on here: sensing has to start after it). Before the plan: sensing / human node processes, then
-#   rp5_human_relay.py (domain 30, g1_run_human.sh py) -> shared memory rr5_human and a 5 s look (goal1/real_prep5/rp5_human_check.py;
+#   rp5_human_relay.py (domain 30, g1_run_human.sh py) -> shared memory rr5_human and a 5 s look (goal1/real/rp5_human_check.py;
 #   runs while the plan waits for the start word, judged after it). Just before the MPC, at the same time as the joint-state
 #   check: 4 s, at least 15 human messages per s, else no MPC (exit 10; the control PC
 #   gets no targets and ends by itself). MPC (rp4_run.sh c6, EFFMASS_WS=1) gets --human shm --human-shm rr5_human --human-frame
 #   goal1/config/live_frame_rp5.yml --skip-late 1 + MPC_EXTRA of the file, as rp5_run_human.sh. Summary: human rate and age, minimum gap
 #   robot sphere - human shape (measured joints) with the robot link and the body part. --human also passes --rec-human 1:
-#   goal1/real_prep4/<name>_human.npz = human records the MPC used, per-step record number / age, Top-K mask, nearest distance per
+#   goal1/runs/<name>_human.npz = human records the MPC used, per-step record number / age, Top-K mask, nearest distance per
 #   robot sphere and link (rp2_mpc_rt.py --rec-human, for a replay with the same human). With --smooth: V 0.14, with --fast 0.28 (as above).
 #   Exit codes of this script: 0 done (control PC exit 0), 1 usage, 2 scene / file, 4 not confirmed, 5 tmux / step 0, 6 control PC not
 #   waiting for targets, 7 joint-state rate (the main PC check, not the control PC's code 7), 8 no control PC end line, 9 the control PC
 #   run ended with a non-zero code (incl. 9 = control PC home move failure with --home-in-bridge, before any target), 10 human input check, 11 .h1_choice / MPS / sensing order, 12 GPU check, 130 Ctrl+C before the MPC.
 #   Exit code 12 is the MAIN PC GPU check of this script (below), not a control PC code.
-#   Control PC exit value record (exp1121 2nd, every run that started anything on the control PC): goal1/real_prep4/<name>_ctrl_exit.json
+#   Control PC exit value record (exp1121 2nd, every run that started anything on the control PC): goal1/runs/<name>_ctrl_exit.json
 #   = step, control_exit (the EXIT= value of the control PC exit file, null = none / no end line), real_run_exit (this script's code),
 #   reflex_stop (control_exit 8); with --human also copied into <name>_exp.json. This script's code 8 has two meanings (no control PC
 #   end line; control PC reflex during the --home-in-bridge move): the record tells them apart (analysis: reflex = control_exit 8).
@@ -81,7 +85,7 @@
 #   the MPC starts (no target is ever sent; the human relay / replay is stopped as on any exit; the control PC runs its own stop order)
 #   and this script waits for the control PC exit code (60 s) and ends with the SAME code: 9 = control PC home move failed, 8 = control
 #   PC reflex stop during the home move (note: outside this case 8 / 9 keep their meanings below). Such runs get <name>_exp.json with
-#   aborted "home" (code 9) for the analysis (goal1/real_prep5/exp1121/exp_ana.py lists code 9 runs as aborted and leaves them out).
+#   aborted "home" (code 9) for the analysis (goal1/real/analysis/exp_ana.py lists code 9 runs as aborted and leaves them out).
 #   The MPC is started only after "waiting for targets" (as without the option).
 #   Reflex stop (2026-11-21 night; exp1121: code only): control PC exit code 8 (EXIT=8 in its exit file) is shown as
 #   "robot reflex stop (collision detected) - clear the error in Desk" (step 0 line, "reflex  :" line of the result summary); the
@@ -91,8 +95,8 @@
 #   direction; the risk field and all other options are the same .h1_choice ones), the arm posture of the comparison (H: elbow 90 deg,
 #   fist toward the oncoming robot; L: straight arm into the path; G (exp1121 proposal): elbow 90 deg, lower arm on the path line just
 #   beyond goal A, fist toward the robot coming to A; none: free) and the trial number (default: 1 + the number of results
-#   of the same mode / scene / method / pose in goal1/real_prep4). With --human the result name is
-#   <real|fake>_<scene>_<method>_<pose>_t<trial>_<MMDD_HHMMSS> (without --human: as before) and goal1/real_prep4/<name>_exp.json keeps
+#   of the same mode / scene / method / pose in goal1/runs). With --human the result name is
+#   <real|fake>_<scene>_<method>_<pose>_t<trial>_<MMDD_HHMMSS> (without --human: as before) and goal1/runs/<name>_exp.json keeps
 #   method, pose, trial, scene, speed, smooth and the MPC options (and, after the run, the control PC exit code); the result summary
 #   has an "exp     :" line.
 #   --k-gain K, --eta-max E, --other-d-base D, --other-k-gain K2 (kgain 2026-11-23; with --human or --human-replay; default: not given
@@ -122,8 +126,8 @@
 #   (robex 1124) human_robot_exclude: the links of rp2 --human-robot-exclude in the MPC options (e.g. .h1_choice MPC_EXTRA), null without
 #   it; after the run the MPC summary human.robot_exclude (links, sphere indices, count) replaces it.
 #   --human-replay <name>_human.npz (exp1121): human run WITHOUT the live human: the recorded human data of an earlier run
-#   (rp2_mpc_rt.py --rec-human, e.g. goal1/real_prep4/real_c1k_effmass_H_t1_<stamp>_human.npz) is written at the recorded speed by
-#   goal1/real_prep5/h2cost/rp5_replay_human.py into its own shared memory rr5_replay (30 records per s of the first record until the
+#   (rp2_mpc_rt.py --rec-human, e.g. goal1/runs/real_c1k_effmass_H_t1_<stamp>_human.npz) is written at the recorded speed by
+#   goal1/real/replay/rp5_replay_human.py into its own shared memory rr5_replay (30 records per s of the first record until the
 #   timeline starts); the MPC reads that one. Timeline t = 0 = the "warm reset" line of this run's MPC log = the MPC start (as t = 0 of
 #   the recording = its first publish), i.e. after step 0 (home) and the warm reset at the same start joints. The human checks (5 s,
 #   4 s, 15 per s) look at the replay data. Sensing / human node / MPS may run or not (to keep the GPU load of the recording); if sensing
@@ -132,7 +136,7 @@
 #   <name>_exp.json), the method is --method (default effmass). Name <mode>_<scene>_replay_<method>_<pose>_t<trial>_<stamp>;
 #   <name>_replay.json = replay facts; the summary "replay  :" line names the recording and the start joint difference.
 #   --human-synth "<demo_synth.py options>" (exp1121, with --fake only; rehearsal): the synthetic person of
-#   goal1/real_prep5/demo/demo_synth.py (timeline from the same "warm reset" line) instead of the live human; no sensing needed.
+#   goal1/real/scenes/demo_synth.py (timeline from the same "warm reset" line) instead of the live human; no sensing needed.
 #   GPU check (2026-11-20 night; real and --fake alike): before the plan and again after the start word (before anything on the control
 #   PC), nvidia-smi compute processes other than the MPS server (nvidia-cuda-mps-server), sensing (lv_sensing_wrapper.py and its child
 #   processes), the human node (effmass_human.human_inertia_node and children) and this run's human relay are shown (pid, name, command)
@@ -140,13 +144,43 @@
 #   --profile <yml> (2026-11-20; no default): the MPC profile instead of real_slowc_acc10.yml / real_c05_acc10.yml (e.g. the no-human
 #   reference with goal1/config/real_slowc_i3.yml). Refused with --human (the human run takes its profile from .h1_choice). With --speed
 #   (allowed since 2026-11-20 evening) the --speed copy is made from this profile (no-human reference at the same V).
-#   Replay archive (2026-11-20): before the MPC, goal1/real_prep4/<name>_scene.json and <name>_profile.yml (copy of the profile the MPC
+#   Replay archive (2026-11-20): before the MPC, goal1/runs/<name>_scene.json and <name>_profile.yml (copy of the profile the MPC
 #   uses; with --speed the MPC uses that copy itself); with --human also <name>_camera_pose.yaml = newest debug_log/camera_pose_*.yaml
 #   of the running sensing (IMU-corrected), passed as rp2_mpc_rt.py --rec-camera-pose (paths and texts in <name>_human.npz).
 #   Processes (2026-11-20): the MPC, sensing, human node and relay are found by program name (python) + arguments, never by the
 #   text of a shell command line; Ctrl+C sends SIGINT only to the MPC python process.
 #   Control PC codes (EXIT= in exit_<step>.txt): 0 ok, 7 stop confirmation failed, 128+N or -N ended by signal N, anything else
 #   non-zero (or not a number) = failed. Any code but 0 counts as failed; the meaning is shown in the result.
+#   (tune_a 1125) new options (none given = as before):
+#   --field-a D,L0,KF,LMAX,W,P (human runs): rp2_mpc_rt.py --human-field 1 --human-field-a 1 --hfa-dwall D --hfa-l0 L0 --hfa-kf KF
+#     --hfa-lmax LMAX --hfa-p P --hf-wt W after the .h1_choice MPC_EXTRA (last wins): the effective-mass parts get a wall D (no mass
+#     term) and a risk field W (1 - (d - D) / L)^P up to D + L, L = clamp(L0 + KF x part excess, L0, LMAX) (--method uniform: KF 0).
+#     <name>_exp.json human_field_a (only with the option).
+#   --meff-parts LIST (human runs): rp2 --human-meff-parts LIST (parts that use the effective mass; +a,b adds to the default).
+#     <name>_exp.json human_meff_parts (only with the option).
+#   --vel-ema A, --horizon H: the run's profile copy goal1/runs/<name>_profile.yml (the --speed copy when --speed is given)
+#     gets settings human_vel_alpha A (EMA of the human segment velocity) / mppi_horizon H (MPPI horizon steps, rp2 profile key);
+#     the original profile is not changed. Plan line "MPPI :"; <name>_exp.json mppi_profile (only with the options).
+#   <scene> may be a scene JSON file (path): result names use its base name; more than 2 goals -> MPC --goal-cycle 1 (as c3).
+#   --human-replay of a file without <rec>_exp.json (e.g. a synthetic person, goal1/human_synth): --pose may be any 1-16 letters /
+#     digits (recordings with an _exp.json: H, L, G, none as before); without --pose: none (as before).
+#   (plan 1202) --plan-pub: rp2_mpc_rt.py --plan-pub 1 (trajectory message = plan points within 0.5 s, header stamp = joint state stamp;
+#     the control PC must expect that format); <name>_exp.json plan_pub 1 (only with the option). Without --plan-pub nothing changes.
+#   (sync 1202) switch file goal1/real/switches/MPC_PHASE_LOCK: rp2_mpc_rt.py --phase-lock 1 (60 Hz beat follows the human record
+#     arrivals); <name>_exp.json phase_lock 1 (only with the file). No file = as before.
+#   (final 1202) switch file goal1/real/switches/MPC_PUB_FIX (content = ms, empty = 12): rp2_mpc_rt.py --pub-fix-ms <ms>
+#     (no publish before slot + ms); <name>_exp.json pub_fix_ms (only with the file). No file = as before.
+#   (final 1202) switch file goal1/real/switches/BRIDGE_ACC (content = A rad/s^2, 0 < A <= 9.8): control-PC step 5 gets
+#     --acc A (bridge acceleration limit; the control PC default is 4.0); <name>_exp.json bridge_acc. Refused with --fast. No file = as before.
+#   (night1130 e2e) --e2e: rp2_mpc_rt.py --e2e-echo 1 (after all other MPC options): per step main-PC times in the steps npz (e2e_* keys)
+#     and /mpc/e2e_echo (std_msgs/Float64MultiArray) right after each trajectory, for the e2e latency (A1); <name>_exp.json e2e_echo 1
+#     (only with the option). Without --e2e nothing changes.
+#   (cpu 1202) switch file goal1/real/switches/MPC_CPUS (taskset CPU list, e.g. 4,5,10,11): rp4_run.sh (MPC + joint-state relay)
+#     runs under taskset -c <list> (the dry run shows it, <name>_exp.json mpc_cpus). No file = as before. Test option (opt1202/cpu/REPORT.md).
+#   --dry-run: the checks, the .h1_choice settings, the camera shift, the replay scene check and the profile copies (written to
+#     goal1/runs/dryrun/), then the MPC command, the control PC step 5 command and the replay command are printed and the script
+#     ends with code 0: no control PC contact, no relay, nothing started. Checks that would stop a real run on this PC (GPU, sensing /
+#     human node, MPS, camera pose, shared memory in use) are printed and the dry run goes on.
 set -u
 VS_K=1.01   # --speed V without --fast: joint speed demand / spec per m/s of V (bridge --vel-scale = 1.6 x VS_K x V, 0.30..0.90)
 FAST_JERK=1500   # --fast: jerk for the control PC bridge (step 5 --jerk); 1500 = control PC recalculation result (2026-11-20)
@@ -177,6 +211,9 @@ KGAIN=""; ETAMAX=""; ODBASE=""; OKGAIN=""   # (kgain 1123)
 MMODE=""   # (massmode 1124) --mass-mode reduced|human
 CAMPOSE=""; LEGT=""   # (cam20 1124) --camera-pose <yml>, --leg-timeout <s>
 APTOL=""; DBASE=""   # (arrtol 1124) --arrive-pos-tol <m>, --d-base <m>
+FIELDA=""; MPARTS=""; VEMA=""; HORIZ=""; DRY=0   # (tune_a 1125) --field-a, --meff-parts, --vel-ema, --horizon, --dry-run
+E2E=0   # (night1130 e2e) --e2e
+PLANPUB=0   # (plan 1202) --plan-pub
 while (( i < ${#ARGS[@]} )); do
   a=${ARGS[i]}
   case "$a" in --fake) FAKE=1;; --fast) FAST=1;; --smooth) SMOOTH=def;; --smooth=*) SMOOTH=${a#--smooth=};; --human) HUMAN=1;;
@@ -194,7 +231,14 @@ while (( i < ${#ARGS[@]} )); do
     --mass-mode) i=$(( i + 1 )); MMODE=${ARGS[i]:-};; --mass-mode=*) MMODE=${a#--mass-mode=};;   # (massmode 1124)
     --k-gain) i=$(( i + 1 )); KGAIN=${ARGS[i]:-};; --eta-max) i=$(( i + 1 )); ETAMAX=${ARGS[i]:-};; --other-d-base) i=$(( i + 1 )); ODBASE=${ARGS[i]:-};; --other-k-gain) i=$(( i + 1 )); OKGAIN=${ARGS[i]:-};;   # (kgain 1123)
     --human-synth) i=$(( i + 1 )); HSYN=${ARGS[i]:-}; HSRC=synth; HUMAN=1;; --human-synth=*) HSYN=${a#--human-synth=}; HSRC=synth; HUMAN=1;;
-    *) echo "options after the seconds: --fake, --fast, --smooth[=<m/s>], --human, --speed <m/s>, --profile <yml>, --method uniform|effmass, --pose H|L|none, --trial N, --human-replay <npz>, --human-synth "<args>" (--fake), --home-in-bridge, --camera-pose <yml>, --leg-timeout <s>, --arrive-pos-tol <m>, --d-base <m>, --k-gain K, --eta-max E, --other-d-base D, --other-k-gain K2, --mass-mode reduced|human"; exit 1;; esac
+    --dry-run) DRY=1;;   # (tune_a 1125)
+    --e2e) E2E=1;;   # (night1130 e2e)
+    --plan-pub) PLANPUB=1;;   # (plan 1202)
+    --field-a) i=$(( i + 1 )); FIELDA=${ARGS[i]:-};; --field-a=*) FIELDA=${a#--field-a=};;   # (tune_a 1125)
+    --meff-parts) i=$(( i + 1 )); MPARTS=${ARGS[i]:-};; --meff-parts=*) MPARTS=${a#--meff-parts=};;
+    --vel-ema) i=$(( i + 1 )); VEMA=${ARGS[i]:-};; --vel-ema=*) VEMA=${a#--vel-ema=};;
+    --horizon) i=$(( i + 1 )); HORIZ=${ARGS[i]:-};; --horizon=*) HORIZ=${a#--horizon=};;
+    *) echo "options after the seconds: --fake, --fast, --smooth[=<m/s>], --human, --speed <m/s>, --profile <yml>, --method uniform|effmass, --pose H|L|none, --trial N, --human-replay <npz>, --human-synth "<args>" (--fake), --home-in-bridge, --camera-pose <yml>, --leg-timeout <s>, --arrive-pos-tol <m>, --d-base <m>, --k-gain K, --eta-max E, --other-d-base D, --other-k-gain K2, --mass-mode reduced|human, --field-a D,L0,KF,LMAX,W,P, --meff-parts LIST, --vel-ema A, --horizon H, --dry-run, --e2e, --plan-pub"; exit 1;; esac
   i=$(( i + 1 ))
 done
 if [[ -n $METHOD$POSE$TRIAL ]]; then   # (exp1121) method / pose / trial: human runs only
@@ -214,7 +258,8 @@ if [[ $HSRC == synth ]]; then
 fi
 METHOD=${METHOD:-effmass}; POSE=${POSE:-none}
 [[ $METHOD == uniform || $METHOD == effmass ]] || { echo "--method uniform|effmass"; exit 1; }
-[[ $POSE == H || $POSE == L || $POSE == G || $POSE == none ]] || { echo "--pose H|L|G|none"; exit 1; }
+SYN_REP=0; [[ $HSRC == replay && ! -f ${HREP%_human.npz}_exp.json ]] && SYN_REP=1   # (tune_a 1125) replay of a file without _exp.json (synthetic person)
+[[ $POSE == H || $POSE == L || $POSE == G || $POSE == none ]] || { (( SYN_REP )) && [[ $POSE =~ ^[A-Za-z0-9]{1,16}$ ]]; } || { echo "--pose H|L|G|none (replay of a file without _exp.json: 1-16 letters / digits)"; exit 1; }
 [[ -z $TRIAL || $TRIAL =~ ^[1-9][0-9]{0,2}$ ]] || { echo "--trial N (1..999)"; exit 1; }
 KG_OPTS=""   # (kgain 1123) effective-mass gain / thickness options -> end of the MPC human options (empty = as before)
 for kv in "--k-gain:--human-k-gain:$KGAIN" "--eta-max:--human-eta-max:$ETAMAX" "--other-d-base:--human-other-d-base:$ODBASE" "--other-k-gain:--human-other-k-gain:$OKGAIN"; do
@@ -240,6 +285,20 @@ if [[ -n $DBASE ]]; then   # (arrtol 1124) arm base clearance d0 -> rp2 --human-
   awk -v v="$DBASE" 'BEGIN{exit !(v ~ /^[0-9]*\.?[0-9]+$/ && v + 0 >= 0.02 && v + 0 <= 0.3)}' || { echo "--d-base <m 0.02..0.3>"; exit 1; }
   KG_OPTS+=" --human-d-base $DBASE"
 fi
+if [[ -n $FIELDA ]]; then   # (tune_a 1125) field A values D,L0,KF,LMAX,W,P -> rp2 options after the .h1_choice MPC_EXTRA (last wins)
+  (( HUMAN )) || { echo "--field-a needs --human or --human-replay"; exit 1; }
+  IFS=, read -r FA_D FA_L0 FA_KF FA_LM FA_W FA_P FA_X <<< "$FIELDA"
+  for v in "$FA_D" "$FA_L0" "$FA_KF" "$FA_LM" "$FA_W" "$FA_P"; do [[ $v =~ ^[0-9]*\.?[0-9]+$ ]] || { echo "--field-a D,L0,KF,LMAX,W,P (6 numbers): $FIELDA"; exit 1; }; done
+  [[ -z $FA_X ]] || { echo "--field-a: 6 numbers D,L0,KF,LMAX,W,P"; exit 1; }
+  awk -v d="$FA_D" -v l="$FA_L0" -v m="$FA_LM" -v k="$FA_KF" 'BEGIN{exit !(d > 0 && d <= 0.3 && l > 0 && l <= 0.5 && m >= l && m <= 0.6 && k <= 1)}' \
+    || { echo "--field-a: 0 < D <= 0.3, 0 < L0 <= 0.5, L0 <= LMAX <= 0.6, KF <= 1"; exit 1; }
+  KG_OPTS+=" --human-field 1 --human-field-a 1 --hfa-dwall $FA_D --hfa-l0 $FA_L0 --hfa-kf $FA_KF --hfa-lmax $FA_LM --hfa-p $FA_P --hf-wt $FA_W"
+fi
+if [[ -n $MPARTS ]]; then   # (tune_a 1125) parts that use the effective mass -> rp2 --human-meff-parts
+  (( HUMAN )) || { echo "--meff-parts needs --human or --human-replay"; exit 1; }
+  [[ $MPARTS =~ ^\+?[a-z_]+(,[a-z_]+)*$ ]] || { echo "--meff-parts: comma separated segment names, or +name,.. to add"; exit 1; }
+  KG_OPTS+=" --human-meff-parts $MPARTS"
+fi
 if [[ -n $CAMPOSE ]]; then   # (cam20 1124) camera pose file: human runs only
   (( HUMAN )) || { echo "--camera-pose needs --human or --human-replay"; exit 1; }
   CAMPOSE=${CAMPOSE/#\~/$HOME}; [[ $CAMPOSE == /* ]] || CAMPOSE=$PWD/$CAMPOSE; [[ -f $CAMPOSE ]] || { echo "--camera-pose: no file $CAMPOSE"; exit 2; }
@@ -247,7 +306,7 @@ fi
 MPC_PROFILE=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/config/real_slowc_acc10.yml; FAST5="--bridge-smooth --vel-scale 0.55"   # step 5 only (bridge smoothing 2026-11-20; 0.55 = 1.6 x demand 0.318 of real_ym_1120_174138, was 0.30)
 (( FAST )) && { MPC_PROFILE=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/config/real_c05_acc10.yml; FAST5="--vel-scale 0.90 --acc 9.8 --jerk $FAST_JERK --bridge-smooth"; }
 if [[ -n $PROF_OPT ]]; then   # (2026-11-20) --profile <yml>
-  (( HUMAN )) && { echo "--profile with --human: the human run takes its profile from goal1/real_prep5/.h1_choice -> stop"; exit 1; }
+  (( HUMAN )) && { echo "--profile with --human: the human run takes its profile from goal1/real/.h1_choice -> stop"; exit 1; }
   PROF_OPT=${PROF_OPT/#\~/$HOME}; [[ $PROF_OPT == /* ]] || PROF_OPT=$PWD/$PROF_OPT
   [[ -f $PROF_OPT ]] || { echo "--profile: no file $PROF_OPT"; exit 2; }
   python3 -I -c "import sys, yaml; s = (yaml.safe_load(open(sys.argv[1])) or {}).get('settings'); sys.exit(0 if isinstance(s, dict) and 'sphere_speed_limit' in s else 1)" "$PROF_OPT" \
@@ -255,17 +314,20 @@ if [[ -n $PROF_OPT ]]; then   # (2026-11-20) --profile <yml>
   MPC_PROFILE=$PROF_OPT
 fi
 SMOOTH_OPTS=""
-if [[ -n $SMOOTH ]]; then   # (real_prep5 overnight filter) --smooth
+if [[ -n $SMOOTH ]]; then   # (real overnight filter) --smooth
   LIMV=$SMOOTH; [[ $LIMV == def ]] && LIMV=$( (( FAST )) && echo 0.28 || echo 0.14 )
   awk -v v="$LIMV" 'BEGIN{exit !(v ~ /^0?\.[0-9]+$/ && v + 0 >= 0.05 && v + 0 <= 0.50)}' || { echo "--smooth=<m/s>: 0.05..0.50"; exit 1; }
   SMOOTH_OPTS="--lim-ref cmd --lim-v $LIMV"
 fi
-CAL=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/real_prep5
+CAL=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/real
 HOSTS_ENV=${EFFMASS_HOSTS:-${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/config/hosts.env}; if [[ -f $HOSTS_ENV ]]; then source "$HOSTS_ENV"; fi   # CONTROL_PC, FASTDDS_MAIN_PC_XML, HUMAN_PERCEPTION_* (goal1/config/hosts.env.example)
 SCENE_OPTS=""   # (2026-11-20 night) MPC options of the scene (c3: waypoint cycle)
 case "$SCENE" in ab) SJ=$CAL/scene_AB_rp5floor.json;; ym) SJ=$CAL/scene_AB_ym_rp5floor_table.json;; ymw) SJ=$CAL/scene_AB_ymw_rp5floor.json;;
-  c1) SJ=$CAL/demo/scene_C1_rp5floor.json;; c1k) SJ=$CAL/demo/scene_C1k_rp5floor.json;; c2) SJ=$CAL/demo/scene_C2_rp5floor.json;; c3) SJ=$CAL/demo/scene_C3_rp5floor.json; SCENE_OPTS="--goal-cycle 1";;
-  *) echo "usage: real_run.sh <ab|ym|ymw|c1|c1k|c2|c3> <MPC seconds 5..240> [--fake]"; exit 1;; esac
+  c1) SJ=$CAL/scenes/scene_C1_rp5floor.json;; c1k) SJ=$CAL/scenes/scene_C1k_rp5floor.json;; c2) SJ=$CAL/scenes/scene_C2_rp5floor.json;; c3) SJ=$CAL/scenes/scene_C3_rp5floor.json; SCENE_OPTS="--goal-cycle 1";;
+  *.json) SJ=${SCENE/#\~/$HOME}; [[ $SJ == /* ]] || SJ=$PWD/$SJ; [[ -f $SJ ]] || { echo "no scene file $SJ"; exit 2; }   # (tune_a 1125) scene JSON file
+          SCENE=$(basename "$SJ" .json | tr -c 'A-Za-z0-9_\n-' '_')
+          (( $(python3 -I -c "import json, sys; print(len(json.load(open(sys.argv[1]))['goals_wxyz']))" "$SJ" 2>/dev/null || echo 0) > 2 )) && SCENE_OPTS="--goal-cycle 1";;
+  *) echo "usage: real_run.sh <ab|ym|ymw|c1|c1k|c2|c3|scene.json> <MPC seconds 5..240> [--fake]"; exit 1;; esac
 [[ $SEC =~ ^[0-9]+$ ]] && (( SEC >= 5 && SEC <= 240 )) || { echo "MPC seconds: integer 5..240 (the control PC waits 275 s for targets)"; exit 1; }
 [[ -f $SJ ]] || { echo "no scene file $SJ"; exit 2; }
 
@@ -314,14 +376,14 @@ if smt and not (smt.isdigit() and 1 <= int(smt) <= 100):
     fail("SENSING_MPS_THREADS=%s: use 1..100" % smt)
 def path(v):
     v = os.path.expandvars(os.path.expanduser(v))
-    for c in (v, os.path.join(os.path.expanduser("${EFFMASS_ROOT:-$HOME/effmass_mpc}"), v), os.path.join(os.path.expanduser("${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1"), v)):
+    for c in (v, os.path.join(os.path.expanduser(os.environ.get("EFFMASS_ROOT", "~/effmass_mpc") + ""), v), os.path.join(os.path.expanduser(os.environ.get("EFFMASS_ROOT", "~/effmass_mpc") + "/goal1"), v)):
         if os.path.isfile(c):
             return os.path.realpath(c)
     fail("profile %s not found" % v)
 key = "FAST_PROFILE" if fast else "PROFILE"; prof = path(d[key]) if d.get(key) else ""
 cam = d.get("CAMERA_POSE", "")   # (cam20 1124)
 if cam:
-    c_ = [x for x in (os.path.expanduser(cam), os.path.join(os.path.expanduser("${EFFMASS_ROOT:-$HOME/effmass_mpc}"), cam)) if os.path.isfile(x)]
+    c_ = [x for x in (os.path.expanduser(cam), os.path.join(os.path.expanduser(os.environ.get("EFFMASS_ROOT", "~/effmass_mpc") + ""), cam)) if os.path.isfile(x)]
     if not c_ or " " in os.path.realpath(c_[0]):
         fail("CAMERA_POSE=%s: no such file (or a space in the path)" % cam)
     cam = os.path.realpath(c_[0])
@@ -361,8 +423,8 @@ PYEOF
   SENS=$(py_pids "${HUMAN_PERCEPTION_PROC:-lv_sensing_wrapper.py}" | head -1)
   HNODE=$(py_pids effmass_human.human_inertia_node | head -1)
   if [[ $HSRC == live ]]; then
-    [[ -n $SENS ]] || { echo "[real_run] --human: sensing is not running (goal1/real_prep5/rp5_sensing.sh) -> stop"; exit 10; }
-    [[ -n $HNODE ]] || { echo "[real_run] --human: the human node is not running (goal1/scripts/g1_run_human.sh node ...) -> stop"; exit 10; }
+    [[ -n $SENS ]] || { echo "[real_run] --human: sensing is not running (goal1/real/rp5_sensing.sh) -> stop"; (( DRY )) || exit 10; }
+    [[ -n $HNODE ]] || { echo "[real_run] --human: the human node is not running (goal1/scripts/g1_run_human.sh node ...) -> stop"; (( DRY )) || exit 10; }
   else   # (exp1121) replay / synth: sensing and the node may run (same GPU load) or not
     HUMAN_DESC+="; human source $HSRC$( [[ $HSRC == replay ]] && echo " ($HREP)")$( [[ $HSRC == synth ]] && echo " (demo_synth.py $HSYN)"); sensing ${SENS:-off}, human node ${HNODE:-off}, MPS daemon ${MPSD:-off}"
   fi
@@ -395,13 +457,13 @@ elif src == "live":
         print("ERR no camera_pose_*.yaml of the running sensing (%s): cannot check that it uses %s" % (sout or "out dir unknown", cam)); sys.exit(0)
     ts = tof(open(fs[-1]).read())
     if max(abs(a - b) for a, b in zip(t, ts)) > 1e-3:
-        print("ERR the running sensing uses t %s (%s), the camera pose file %s has t %s: restart the sensing (goal1/real_prep5/rp5_human_up.sh stop, then start)" % (ts, fs[-1], cam, t)); sys.exit(0)
+        print("ERR the running sensing uses t %s (%s), the camera pose file %s has t %s: restart the sensing (goal1/real/rp5_human_up.sh stop, then start)" % (ts, fs[-1], cam, t)); sys.exit(0)
     print("OK - %s" % ",".join("%.6g" % x for x in ts))
 else:
     print("OK - -")
 PYEOF
     ) || { echo "[real_run] --camera-pose: cannot read $CAMPOSE -> stop"; exit 11; }
-    [[ $CAMR == OK* ]] || { echo "[real_run] camera pose ($CAMSRC $CAMPOSE): ${CAMR#ERR } -> stop"; exit 11; }
+    [[ $CAMR == OK* ]] || { echo "[real_run] camera pose ($CAMSRC $CAMPOSE): ${CAMR#ERR } -> stop"; (( DRY )) || exit 11; CAMR="OK - -"; }
     read -r _ CAMSHIFT CAMTREC <<< "$CAMR"; [[ $CAMSHIFT == - ]] && CAMSHIFT=""; [[ $CAMTREC == - ]] && CAMTREC=""
     [[ -n $CAMSHIFT ]] && KG_OPTS+=" --human-shift $CAMSHIFT"
   fi
@@ -410,12 +472,12 @@ PYEOF
     if [[ -z $MPSD ]]; then
       echo "[real_run] --human: the settings use MPS but the MPS daemon is not running -> stop. MPS must be on before sensing starts:"
       echo "    1. stop sensing (Ctrl+C in its terminal), 2. $CAL/rp5_mps.sh on, 3. start sensing again, then the human node if it was stopped, 4. this command again"
-      exit 11
+      (( DRY )) || exit 11
     fi
     if (( $(ps -o etimes= -p $SENS || echo 0) > $(ps -o etimes= -p $MPSD || echo 0) )); then
       echo "[real_run] --human: sensing (pid $SENS) started before the MPS daemon (pid $MPSD), so it does not use MPS -> stop."
       echo "    Restart sensing (Ctrl+C in its terminal, then rp5_sensing.sh again) and run this command again."
-      exit 11
+      (( DRY )) || exit 11
     fi
     HUMAN_DESC+="; MPS daemon on (pid $MPSD), sensing started after it"
     if [[ -n $CH_SMT ]]; then   # (MPS check) the sensing's SM share must be the one of the settings
@@ -423,7 +485,7 @@ PYEOF
       if [[ $SMT_NOW != "$CH_SMT" ]]; then
         echo "[real_run] --human: the settings want sensing at CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=$CH_SMT, sensing (pid $SENS) has ${SMT_NOW:-none} -> stop."
         echo "    Restart sensing (Ctrl+C in its terminal, then RP5_MPS_THREADS=$CH_SMT $CAL/rp5_sensing.sh <out_dir>) and run this command again."
-        exit 11
+        (( DRY )) || exit 11
       fi
       HUMAN_DESC+=", sensing SM share $SMT_NOW %"
     fi
@@ -449,11 +511,11 @@ T = (z["msg_stamp_ns"] - z["step_t_pub_ns"][0]) / 1e9
 print("[real_run] --human-replay: %d records, %.1f .. %.1f s of the recording, same scene" % (len(T), T[0], T[-1]))
 PYEOF
   fi
-  [[ -n $(py_pids "rp5_human_relay.py --shm-name $HSHM") ]] && { echo "[real_run] another rp5_human_relay.py writes $HSHM -> stop"; exit 10; }
-  [[ -n $(py_pids "--shm-name $HSHM") ]] && { echo "[real_run] another process writes $HSHM -> stop"; exit 10; }
+  [[ -n $(py_pids "rp5_human_relay.py --shm-name $HSHM") ]] && { echo "[real_run] another rp5_human_relay.py writes $HSHM -> stop"; (( DRY )) || exit 10; }
+  [[ -n $(py_pids "--shm-name $HSHM") ]] && { echo "[real_run] another process writes $HSHM -> stop"; (( DRY )) || exit 10; }
   HUMAN_OPTS="--human shm --human-shm $HSHM --human-frame $GG/config/live_frame_rp5.yml --skip-late $CH_SKIPL --rec-human 1 $CH_EXTRA --human-method $METHOD$KG_OPTS"
 fi
-gpu_check "before the plan" || exit 12   # (2026-11-20 night) real and --fake
+gpu_check "before the plan" || { (( DRY )) && echo "[real_run] dry run: a real run would stop here (code 12)" || exit 12; }   # (2026-11-20 night) real and --fake
 
 # ---- (2026-11-20 speed) --speed V: after the profile is final (--fast / .h1_choice)
 SPEED_DESC=""
@@ -467,14 +529,14 @@ if [[ -n $SPEED ]]; then
   fi
 fi
 
-CTRL=${CONTROL_PC:?set CONTROL_PC=user@address in goal1/config/hosts.env}
+CTRL=${CONTROL_PC:?set CONTROL_PC=<CTRL_USER>@<CTRL_PC> in goal1/config/hosts.env}
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=5 "$CTRL")
-RDIR='~/franka_ws/controller_dev/real_step3'
+RDIR='~/franka_ws/run'
 RES=_real_results; ANA="$RDIR/analyze_step3.py"
-(( FAKE )) && { RES=_real_results_fake; ANA='~/franka_ws/controller_dev/real_step3_fake/analyze_step3_fake.py'; }
+(( FAKE )) && { RES=_real_results_fake; ANA='~/franka_ws/run_fake/analyze_step3_fake.py'; }
 STAMP=$(date +%Y%m%d_%H%M%S); SESSION=${STAMP}_main_${SCENE}; RSES="~/franka_ws/franka_ros2/$RES/$SESSION"
 MODE=$( (( FAKE )) && echo fake || echo real ); NAME=${MODE}_${SCENE}_$(date +%m%d_%H%M%S)
-OUT=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/real_prep4
+OUT=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/runs
 if (( HUMAN )); then   # (exp1121) method, pose and trial in the name
   if [[ -z $TRIAL ]]; then
     TRIAL=$(( $(ls "$OUT"/${MODE}_${SCENE}_${METHOD}_${POSE}_t*_summary.json 2>/dev/null | wc -l) + 1 ))
@@ -488,6 +550,7 @@ if (( HUMAN )); then   # (exp1121) method, pose and trial in the name
     NAME=${MODE}_${SCENE}_${KIND}_${METHOD}_${POSE}_t${TRIAL}_$(date +%m%d_%H%M%S)
   fi
 fi
+(( DRY )) && { OUT=$OUT/dryrun; mkdir -p "$OUT"; }   # (tune_a 1125) dry run: profile copies there, nothing else written
 if [[ -n $SPEED ]]; then   # (2026-11-20 speed) profile copy for this run: sphere_speed_limit = V, speed_cap_v = 0.8 V
   PCOPY=$OUT/${NAME}_profile.yml
   SPEED_DESC=$(python3 -I - "$MPC_PROFILE" "$PCOPY" "$SPEED" <<'PYEOF'
@@ -509,6 +572,40 @@ PYEOF
 ) || { echo "[real_run] --speed: $SPEED_DESC -> stop"; exit 2; }
   MPC_PROFILE=$PCOPY
   [[ -n $SMOOTH ]] && SPEED_DESC+="; --lim-v $SPEED"
+fi
+MPPI_DESC=""
+if [[ -n $VEMA$HORIZ ]]; then   # (tune_a 1125) MPPI profile values -> the run's profile copy (made here, or the --speed copy)
+  [[ -z $VEMA ]] || awk -v v="$VEMA" 'BEGIN{exit !(v ~ /^[0-9]*\.?[0-9]+$/ && v + 0 > 0 && v + 0 <= 1)}' || { echo "--vel-ema <0..1>"; exit 1; }
+  [[ -z $HORIZ ]] || { [[ $HORIZ =~ ^[0-9]+$ ]] && (( HORIZ >= 10 && HORIZ <= 100 )); } || { echo "--horizon <steps 10..100>"; exit 1; }
+  PCOPY=$OUT/${NAME}_profile.yml
+  MPPI_DESC=$(python3 -I - "$MPC_PROFILE" "$PCOPY" "$VEMA" "$HORIZ" <<'PYEOF'
+import re, sys, yaml
+src, dst, ema, hz = sys.argv[1:5]; txt = open(src).read(); old = (yaml.safe_load(txt) or {}).get("settings") or {}; new = {}
+if ema:
+    pat = re.compile(r"^(  human_vel_alpha:[ \t]*)([^#\n]*?)([ \t]*(#.*)?)$", re.M)
+    if len(pat.findall(txt)) != 1 or "human_vel_alpha" not in old:
+        print("ERR %s: needs one '  human_vel_alpha:' line under settings" % src); sys.exit(1)
+    txt = pat.sub(lambda g: g.group(1) + repr(float(ema)) + g.group(3), txt); new["human_vel_alpha"] = float(ema)
+if hz:
+    pat = re.compile(r"^(  mppi_horizon:[ \t]*)([^#\n]*?)([ \t]*(#.*)?)$", re.M); n = len(pat.findall(txt))
+    tops = [l for l in txt.split("\n") if l and not l.startswith((" ", "#"))]
+    if n == 1:
+        txt = pat.sub(lambda g: g.group(1) + str(int(hz)) + g.group(3), txt)
+    elif n == 0 and tops and tops[-1].startswith("settings:"):
+        txt = txt.rstrip("\n") + "\n  mppi_horizon: %d          # (tune_a) MPPI horizon steps (particle_mpc.yml 30)\n" % int(hz)
+    else:
+        print("ERR %s: cannot set mppi_horizon (%d lines; settings must be the last block)" % (src, n)); sys.exit(1)
+    new["mppi_horizon"] = int(hz)
+if src != dst:
+    txt = "# %s: copy of %s made by real_run.sh --vel-ema / --horizon (only these settings changed; original not changed)\n" % (dst.rsplit("/", 1)[-1], src) + txt
+chk = (yaml.safe_load(txt) or {}).get("settings") or {}
+if any(chk.get(k) != v for k, v in new.items()) or {k: y for k, y in chk.items() if k not in new} != {k: y for k, y in old.items() if k not in new}:
+    print("ERR copy check failed"); sys.exit(1)
+open(dst, "w").write(txt)
+print("profile %s: %s" % (dst, ", ".join("%s %s -> %s" % (k, old.get(k, "-"), v) for k, v in new.items())))
+PYEOF
+) || { echo "[real_run] --vel-ema / --horizon: $MPPI_DESC -> stop"; exit 2; }
+  MPC_PROFILE=$PCOPY
 fi
 # Korean words written as UTF-8 bytes (the script stays ASCII)
 W_START=$'\xec\x8b\x9c\xec\x9e\x91'                                                       # "start"
@@ -545,6 +642,42 @@ remote_tmux() {   # run_real_step3.sh <args> typed into the tmux session (as by 
 hz_rate() { awk '/^average rate:/{r=$3} END{printf "%.1f", r+0}' "$1"; }   # last "average rate: X" line of ros2 topic hz, 0 if none
 remote_exit() { "${SSH[@]}" "grep -hoE '^EXIT=[^ ]+' $RSES/exit_$1.txt 2>/dev/null | head -1 | cut -d= -f2"; }   # $1 = step; any code (H2 prep: not only digits)
 
+MPC_TS=(); MPC_CPUS_V=""; MPC_CPUS_FILE=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/real/switches/MPC_CPUS   # (cpu 1202) MPC core pinning, switch file
+if [[ -f $MPC_CPUS_FILE ]]; then
+  MPC_CPUS_V=$(tr -d ' \n' < "$MPC_CPUS_FILE"); [[ $MPC_CPUS_V =~ ^[0-9]+([,-][0-9]+)*$ ]] || { echo "[real_run] bad CPU list in $MPC_CPUS_FILE: $MPC_CPUS_V"; exit 1; }
+  MPC_TS=(taskset -c "$MPC_CPUS_V"); echo "[real_run] MPC pinned to CPUs $MPC_CPUS_V (switch file $MPC_CPUS_FILE)"
+fi
+PLOCK=0; PLOCK_FILE=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/real/switches/MPC_PHASE_LOCK   # (sync 1202) MPC beat phase lock, switch file
+[[ -f $PLOCK_FILE ]] && { PLOCK=1; echo "[real_run] MPC phase lock on (switch file $PLOCK_FILE)"; }
+PFIX=""; PFIX_FILE=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/real/switches/MPC_PUB_FIX   # (final 1202) fixed publish time, switch file
+if [[ -f $PFIX_FILE ]]; then
+  PFIX=$(tr -d ' \n' < "$PFIX_FILE"); PFIX=${PFIX:-12}; [[ $PFIX =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "[real_run] bad ms in $PFIX_FILE: $PFIX"; exit 1; }
+  echo "[real_run] MPC fixed publish time: slot + $PFIX ms (switch file $PFIX_FILE)"
+fi
+BACC=""; BACC_FILE=${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/real/switches/BRIDGE_ACC   # (final 1202) bridge acceleration limit for step 5, switch file
+if [[ -f $BACC_FILE ]]; then
+  BACC=$(tr -d ' \n' < "$BACC_FILE")
+  { [[ $BACC =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v x="$BACC" 'BEGIN{exit !(x > 0 && x <= 9.8)}'; } || { echo "[real_run] bad acceleration in $BACC_FILE: '$BACC' (0 < A <= 9.8)"; exit 1; }
+  [[ $FAST5 == *"--acc "* ]] && { echo "[real_run] $BACC_FILE with --fast (step 5 already has --acc): remove one"; exit 1; }
+  FAST5="$FAST5 --acc $BACC"; echo "[real_run] bridge acceleration limit $BACC rad/s^2 for step 5 (switch file $BACC_FILE)"
+fi
+if (( DRY )); then   # (tune_a 1125) the commands a real run would start from here, then end (nothing started)
+  DX=${MPC_EXTRA:-}; (( HUMAN )) && DX="$DX $HUMAN_OPTS"; [[ -n $SMOOTH_OPTS ]] && DX="$DX $SMOOTH_OPTS"; [[ -n $SCENE_OPTS ]] && DX="$DX $SCENE_OPTS"
+  (( E2E )) && DX="$DX --e2e-echo 1"   # (night1130 e2e) as the export below
+  (( PLANPUB )) && DX="$DX --plan-pub 1"   # (plan 1202) as the export below
+  (( PLOCK )) && DX="$DX --phase-lock 1"   # (sync 1202) as the export below
+  [[ -n $PFIX ]] && DX="$DX --pub-fix-ms $PFIX"   # (final 1202) as the export below
+  [[ -n $APTOL ]] && DX="$DX --arrive-pos-tol $APTOL"; [[ -n $LEGT ]] && DX="$DX --leg-timeout $LEGT"
+  echo "[real_run] DRY RUN: scene $SCENE ($SJ), MPC $SEC s, name $NAME, $( (( FAKE )) && echo fake || echo real)"
+  [[ -n $SPEED_DESC ]] && echo "[real_run] dry run SPEED: $SPEED_DESC"
+  [[ -n ${MPPI_DESC:-} ]] && echo "[real_run] dry run MPPI: $MPPI_DESC"
+  (( HUMAN )) && echo "[real_run] dry run HUMAN: $HUMAN_DESC"
+  echo "[real_run] dry run MPC: $( (( HUMAN )) && echo "EFFMASS_WS=1 ")SCENE_JSON=$SJ MPC_PROFILE=$MPC_PROFILE MPC_EXTRA=\"$DX\" ${MPC_TS[*]:+${MPC_TS[*]} }${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/scripts/rp4_run.sh c6 $NAME $SEC"
+  (( HUMAN )) && echo "[real_run] dry run: with sensing running a real run also adds --rec-camera-pose (camera pose of the sensing)"
+  echo "[real_run] dry run control PC: $( (( FAKE || HOME_BR )) || echo "step 0 home, then ")run_real_step3.sh --execute 5 --confirmed --end-after-idle 2 --duration 300 --session <stamp>_main_$SCENE$( (( FAKE )) && echo " --fake")$( (( HOME_BR )) && echo " --home-in-bridge") $FAST5"
+  [[ $HSRC == replay ]] && echo "[real_run] dry run replay: rp5_replay_human.py --replay $HREP --shm-name $HSHM --pre-rate 30"
+  exit 0
+fi
 "${SSH[@]}" "tmux has-session -t $TMUX_S" 2>/dev/null || { echo "[real_run] no tmux session '$TMUX_S' on the control PC. On the control PC run: tmux new -d -s $TMUX_S"; exit 5; }
 pane_idle || { echo "[real_run] tmux session $TMUX_S is not at a shell prompt (running: $(pane_cmd)) -> stop"; exit 5; }
 
@@ -597,9 +730,9 @@ if (( HUMAN )); then
   trap stop_hrelay EXIT
   case $HSRC in
     live) "$GG/scripts/g1_run_human.sh" py "$CAL/rp5_human_relay.py" --shm-name $HSHM --duration $(( SEC + 1800 )) --stop-file "$HSTOP" > "$OUT/${NAME}_hrelay.log" 2>&1 &;;
-    replay) /usr/bin/python3 -I "$CAL/h2cost/rp5_replay_human.py" --replay "$HREP" --shm-name $HSHM --start-log "$OUT/${NAME}_mpc.log" --pre-rate 30 \
+    replay) /usr/bin/python3 -I "$CAL/replay/rp5_replay_human.py" --replay "$HREP" --shm-name $HSHM --start-log "$OUT/${NAME}_mpc.log" --pre-rate 30 \
               --duration $(( SEC + 1800 )) --stop-file "$HSTOP" --info-json "$OUT/${NAME}_replay.json" > "$OUT/${NAME}_hrelay.log" 2>&1 &;;
-    synth) /usr/bin/python3 -I "$CAL/demo/demo_synth.py" --shm-name $HSHM --duration $(( SEC + 1800 )) --stop-file "$HSTOP" --start-log "$OUT/${NAME}_mpc.log" \
+    synth) /usr/bin/python3 -I "$CAL/scenes/demo_synth.py" --shm-name $HSHM --duration $(( SEC + 1800 )) --stop-file "$HSTOP" --start-log "$OUT/${NAME}_mpc.log" \
               --log "$OUT/${NAME}_synth.npz" $HSYN > "$OUT/${NAME}_hrelay.log" 2>&1 &;;
   esac
   HP=$!
@@ -611,6 +744,7 @@ echo "=== real_run: scene $SCENE ($(basename $SJ)), MPC $SEC s, $( (( FAKE )) &&
 echo "    control PC $CTRL, session $RES/$SESSION; main PC results $OUT/${NAME}_*"
 echo "    MPC: $(basename $MPC_PROFILE), K 1, --stale-ms 50, --warm-reset 1, --acc-clip 1 (rp4_run.sh c6)$( [[ -n $SMOOTH_OPTS ]] && echo ", smoothing $SMOOTH_OPTS")$( [[ -n $SCENE_OPTS ]] && echo ", scene options $SCENE_OPTS"); control PC step 5: $FAST5"
 [[ -n $SPEED_DESC ]] && echo "    SPEED: $SPEED_DESC"
+[[ -n $MPPI_DESC ]] && echo "    MPPI : $MPPI_DESC"   # (tune_a 1125)
 (( HOME_BR )) && echo "    HOME : --home-in-bridge: no step 0; step 5 moves to home in the bridge first (wait for targets up to 100 s; control PC code 9 / 8 -> stop before the MPC)"
 (( HUMAN )) && { echo "    HUMAN: $HUMAN_DESC"; echo "    HUMAN: MPC options $HUMAN_OPTS (human data: 5 s look now, 4 s again just before the MPC)"
                  echo "    EXP  : method $METHOD, pose $POSE, trial $TRIAL (result name $NAME)"; }
@@ -744,6 +878,25 @@ if SH:   # the parts, ISO reference masses and sphere file rp2_mpc_rt.py uses wi
     iso = os.path.realpath(os.path.expanduser(sopt("--human-iso-override-json") or "${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/data/iso_ref_override.json"))
     KG.update(human_arm_parts=KG["human_arm_parts"] + ["left_shoulder", "right_shoulder"], human_shoulder=1, human_shoulder_shapes=shp,
               human_iso_override=json.load(open(iso))["m_h_iso"], human_iso_override_file=iso)
+_fa, _mp, _ve, _hz = "$FIELDA", "$MPARTS", "$VEMA", "$HORIZ"   # (tune_a 1125) new keys only when the options are given
+if "$MPC_CPUS_V":   # (cpu 1202) key only with the switch file
+    KG.update(mpc_cpus="$MPC_CPUS_V")
+if "$PLANPUB" == "1":   # (plan 1202) key only with --plan-pub
+    KG.update(plan_pub=1)
+if "$PLOCK" == "1":   # (sync 1202) key only with the switch file
+    KG.update(phase_lock=1)
+if "$PFIX":   # (final 1202) key only with the switch file
+    KG.update(pub_fix_ms=float("$PFIX"))
+if "$BACC":   # (final 1202) key only with the switch file
+    KG.update(bridge_acc=float("$BACC"))
+if "$E2E" == "1":   # (night1130 e2e) key only with --e2e
+    KG.update(e2e_echo=1)
+if _fa:
+    KG.update(human_field_a=dict(zip(("d_wall", "L0", "kf", "L_max", "W", "p"), [float(x) for x in _fa.split(",")])))
+if _mp:
+    KG.update(human_meff_parts=_mp)
+if _ve or _hz:
+    KG.update(mppi_profile=dict(human_vel_alpha=float(_ve) if _ve else None, mppi_horizon=int(_hz) if _hz else None))
 json.dump(dict(name="$NAME", mode="$MODE", scene="$SCENE", method="$METHOD", pose="$POSE", trial=int("$TRIAL"), seconds=int("$SEC"),
                speed="$SPEED" or None, smooth="$SMOOTH" or None, fast=bool($FAST), mpc_human_options="$HUMAN_OPTS", smooth_options="$SMOOTH_OPTS",
                scene_options="$SCENE_OPTS", profile="$MPC_PROFILE", control_step5="$FAST5", human_source="$HSRC", replay_of="$HREP" or None,
@@ -757,11 +910,15 @@ echo "[real_run] replay archive: $ARCH"
 echo "[real_run] MPC $SEC s: $NAME"
 MPC_STARTED=1
 (( HUMAN )) && export EFFMASS_WS=1 MPC_EXTRA="${MPC_EXTRA:-} $HUMAN_OPTS"   # (H2 prep) --human only
-[[ -n $SMOOTH_OPTS ]] && export MPC_EXTRA="${MPC_EXTRA:-} $SMOOTH_OPTS"   # (real_prep5 overnight filter) --smooth only
+[[ -n $SMOOTH_OPTS ]] && export MPC_EXTRA="${MPC_EXTRA:-} $SMOOTH_OPTS"   # (real overnight filter) --smooth only
 [[ -n $SCENE_OPTS ]] && export MPC_EXTRA="${MPC_EXTRA:-} $SCENE_OPTS"   # (2026-11-20 night) c3 only
 [[ -n $APTOL ]] && export MPC_EXTRA="${MPC_EXTRA:-} --arrive-pos-tol $APTOL"   # (arrtol 1124) last = wins over .h1_choice MPC_EXTRA
+(( E2E )) && export MPC_EXTRA="${MPC_EXTRA:-} --e2e-echo 1"   # (night1130 e2e) A1 echo
+(( PLANPUB )) && export MPC_EXTRA="${MPC_EXTRA:-} --plan-pub 1"   # (plan 1202)
+(( PLOCK )) && export MPC_EXTRA="${MPC_EXTRA:-} --phase-lock 1"   # (sync 1202)
+[[ -n $PFIX ]] && export MPC_EXTRA="${MPC_EXTRA:-} --pub-fix-ms $PFIX"   # (final 1202)
 [[ -n $LEGT ]] && export MPC_EXTRA="${MPC_EXTRA:-} --leg-timeout $LEGT"   # (cam20 1124) last = wins over .h1_choice MPC_EXTRA
-SCENE_JSON=$SJ MPC_PROFILE=$MPC_PROFILE "${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/scripts/rp4_run.sh" c6 "$NAME" "$SEC"
+SCENE_JSON=$SJ MPC_PROFILE=$MPC_PROFILE "${MPC_TS[@]}" "${EFFMASS_ROOT:-$HOME/effmass_mpc}/goal1/scripts/rp4_run.sh" c6 "$NAME" "$SEC"   # (cpu 1202) MPC_TS empty = as before
 (( HUMAN )) && { stop_hrelay; tail -1 "$OUT/${NAME}_hrelay.log"; }
 
 # ---- 6. main PC summary first (2026-11-20 waits), then the control PC result and analysis

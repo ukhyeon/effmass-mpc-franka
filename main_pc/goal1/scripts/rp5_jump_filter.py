@@ -1,11 +1,15 @@
+# Design memo (public repo, 2026-12)
+# Role: rejects person frames whose torso jumps (perception briefly placing a body on the robot); hold or anchor mode.
+# In/out: person frames -> accepted frames + counts for the record.
+# Why: one wrong frame near the robot makes the MPC swerve; the filter keeps the last trusted body instead.
 """rp5_jump_filter.py - H2 (2026-11-20): reject human frames whose torso jumps (sensing briefly placing the body on the robot).
-Rule (from goal1/real_prep4/real_ym_1120_152448_human.npz: the torso jumped 0.85-0.92 m in one frame onto the robot base column, two
+Rule (from goal1/runs/real_ym_1120_152448_human.npz: the torso jumped 0.85-0.92 m in one frame onto the robot base column, two
 episodes of about 1 s; elsewhere the torso never moved more than 0.021 m per frame):
   torso = pelvis, abdomen, chest COM (segments 0, 3, 8). A frame whose torso moved more than --jump (0.2 m) from the PREVIOUS frame starts
   a hold: this and the following frames are rejected (the last accepted frame is used instead) until the torso is back within --back
   (0.2 m) of the last accepted torso, or more than --hold (1.5 s) after the last accepted frame (then the new position is taken).
 Distances only, so the frame of the positions does not matter (node world or robot base).
-Used by rp2_mpc_rt.py --human-jump-filter 1 (in its human reader) and by goal1/real_prep5/filt/jf_replay.py (offline replay).
+Used by rp2_mpc_rt.py --human-jump-filter 1 (in its human reader) and by goal1/real/filt/jf_replay.py (offline replay).
 
 AnchorFilter (mode "anchor", 2026-11-20 evening; opt-in rp2_mpc_rt.py --hjf-mode anchor, the hold mode above stays the default).
 Why: in real_ym_1120_164039 the sensing put a second (ghost) body on the robot and switched between it and the real person for 4 s;

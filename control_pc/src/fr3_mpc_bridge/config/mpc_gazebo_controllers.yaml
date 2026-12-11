@@ -1,0 +1,135 @@
+# 복사본: franka_gazebo_bringup/config/franka_gazebo_controllers.yaml (franka_ros2 2.7.1) + fr3_mpc_bridge 컨트롤러 추가
+/**:
+  controller_manager:
+    ros__parameters:
+      update_rate: 1000  # Hz
+
+      mpc_target_controller:
+        type: fr3_mpc_bridge/MpcTargetController
+
+      joint_position_example_controller:
+        type: franka_example_controllers/JointPositionExampleController
+
+      joint_velocity_example_controller:
+        type: franka_example_controllers/JointVelocityExampleController
+
+      joint_impedance_example_controller:
+        type: franka_example_controllers/JointImpedanceExampleController
+
+      joint_state_broadcaster:
+        type: joint_state_broadcaster/JointStateBroadcaster
+
+      mobile_fr3_duo_joint_impedance_example_controller:
+        type: franka_example_controllers/MobileFr3DuoJointImpedanceExampleController
+      
+      gravity_compensation_example_controller:
+        type: franka_example_controllers/GravityCompensationExampleController
+
+      swerve_ik_controller:
+        type: franka_mobile/SwerveIKController
+      
+      swerve_drive_controller:
+        type: franka_mobile/SwerveDriveController
+
+      model_example_controller:
+        type: franka_example_controllers/ModelExampleController
+
+      cartesian_impedance_example_controller:
+        type: franka_example_controllers/CartesianImpedanceExampleController
+
+  joint_velocity_example_controller:
+    ros__parameters:
+      robot_type: "fr3"
+      gazebo: true
+
+  joint_impedance_example_controller:
+    ros__parameters:
+      robot_type: "fr3"
+      k_gains:
+        - 24.0
+        - 24.0
+        - 24.0
+        - 24.0
+        - 10.0
+        - 6.0
+        - 2.0
+      d_gains:
+        - 2.0
+        - 2.0
+        - 2.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 0.5
+
+  swerve_drive_controller:
+    ros__parameters:
+      command_interface_prefix: swerve_ik_controller/
+      state_interface_prefix: tmrv0_2_
+      wheel_1_link_name: argo_drive_front_link
+      wheel_2_link_name: argo_drive_rear_link
+
+      linear:
+        x:
+          has_velocity_limits    : true
+          max_velocity           : 0.50  # m/s
+          min_velocity           : -0.50 # m/s
+          has_acceleration_limits: true
+          max_acceleration       : 1.0  # m/s^2
+          min_acceleration       : -1.0 # m/s^2
+          has_jerk_limits        : false
+          max_jerk               : 10.0  # m/s^3
+          min_jerk               : -10.0  # m/s^3
+        y:
+          has_velocity_limits    : true
+          max_velocity           : 0.5  # m/s
+          min_velocity           : -0.5 # m/s
+          has_acceleration_limits: true
+          max_acceleration       : 1.0  # m/s^2
+          min_acceleration       : -1.0 # m/s^2
+          has_jerk_limits        : false
+          max_jerk               : 10.0  # m/s^3
+          min_jerk               : -10.0  # m/s^3
+      angular:
+        z:
+          has_velocity_limits    : true
+          max_velocity           : 1.7  # rad/s
+          has_acceleration_limits: true
+          max_acceleration       : 1.0  # rad/s^2
+          min_acceleration       : -1.0  # rad/s^2
+          has_jerk_limits        : false
+          max_jerk               : 10.0  # rad/s^3
+          min_jerk               : -10.0  # rad/s^3
+    
+
+  swerve_ik_controller:
+    ros__parameters:
+      prefix: "tmrv0_2_"
+      wheel_1_link_name: argo_drive_front_link
+      wheel_2_link_name: argo_drive_rear_link
+
+  model_example_controller:
+    ros__parameters:
+      robot_type: 'fr3'
+      arm_prefix: ''
+
+/**:
+  mpc_target_controller:
+    ros__parameters:
+      robot_type: "fr3"
+      # 강성/감쇠: 시작값 = 공식 예제 joint_impedance_example_controller 값
+      #   (franka_bringup/config/controllers.yaml 66-84줄)
+      k_gains: [24.0, 24.0, 24.0, 24.0, 10.0, 6.0, 2.0]       # Nm/rad
+      d_gains: [2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 0.5]            # Nm*s/rad
+      # 보호 장치 (근거: ~/franka_ws/controller_dev/fr3_limits_source.md, DECISIONS.md)
+      max_position_error: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]    # rad, (기준 - 지금) 차이 상한
+      tau_limit: [43.5, 43.5, 43.5, 43.5, 6.0, 6.0, 6.0]        # Nm, 사양 tau_max(87/12)의 절반
+      dtau_limit: [1000.0, 1000.0, 1000.0, 1000.0, 1000.0, 1000.0, 1000.0]  # Nm/s, 사양 dtau_max
+      max_ref_velocity: [1.0, 0.5, 0.75, 0.625, 1.5, 0.75, 1.5] # rad/s, 사양 권장 dq_max의 절반
+      position_limit_margin: 0.1   # rad, 사양 관절 한계에서 이만큼 안쪽까지만 목표 허용
+      target_period: 0.016667      # s, MPC 주기(60 Hz). 새 목표까지 이 시간 동안 직선으로 이음
+      target_timeout: 0.1          # s, 이 시간 넘게 목표가 없으면 그 자리에 멈춤
+      damping_mode: reference_velocity  # reference_velocity: d x (기준 속도 - 속도) / velocity: 이전 식 -d x 속도
+      ref_velocity_filter_alpha: 1.0  # 기준 속도 필터. 1.0 = 필터 없음, 작을수록 부드럽고 늦음
+      dq_filter_alpha: 0.99        # 공식 예제와 같은 값
+      debug_publish_every_n: 1     # 시험용 ~/debug 토픽 (0이면 끔)

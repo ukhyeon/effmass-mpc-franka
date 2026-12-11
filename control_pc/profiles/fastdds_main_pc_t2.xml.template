@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- C-6 T2 (2026-11-19 draft): default profile for the MAIN PC processes that talk to the control PC (MPC node that
+     publishes /mpc/joint_trajectory and reads /c6/joint_states, rtt ping, bags). Domain 42 (ROS_DOMAIN_ID=42).
+     Apply with FASTRTPS_DEFAULT_PROFILES_FILE=<this file> and RMW_IMPLEMENTATION=rmw_fastrtps_cpp (Humble default).
+     MAIN_IP = this PC on the link to the control PC, CTRL_IP = the control PC (filled by make_t2_profiles.sh).
+     UDP only on that link card and 127.0.0.1 (other processes on the main PC), SHM for same-PC traffic.
+     Unicast locators are written out (with a non-loopback whitelist entry Fast DDS otherwise stops announcing
+     127.0.0.1), and the control PC is an initial peer (the control PC's network side has no multicast receive socket).
+     Not tested yet: written from the control-PC profile that worked in T1b. -->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>c6_main_udp</transport_id>
+      <type>UDPv4</type>
+      <interfaceWhiteList>
+        <address>MAIN_IP</address>
+        <address>127.0.0.1</address>
+      </interfaceWhiteList>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>c6_main_shm</transport_id>
+      <type>SHM</type>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="c6_main" is_default_profile="true">
+    <rtps>
+      <useBuiltinTransports>false</useBuiltinTransports>
+      <userTransports>
+        <transport_id>c6_main_shm</transport_id>
+        <transport_id>c6_main_udp</transport_id>
+      </userTransports>
+      <defaultUnicastLocatorList>
+        <locator><udpv4><address>127.0.0.1</address></udpv4></locator>
+        <locator><udpv4><address>MAIN_IP</address></udpv4></locator>
+      </defaultUnicastLocatorList>
+      <builtin>
+        <metatrafficUnicastLocatorList>
+          <locator><udpv4><address>127.0.0.1</address></udpv4></locator>
+          <locator><udpv4><address>MAIN_IP</address></udpv4></locator>
+        </metatrafficUnicastLocatorList>
+        <initialPeersList>
+          <locator><udpv4><address>127.0.0.1</address></udpv4></locator>
+          <locator><udpv4><address>CTRL_IP</address></udpv4></locator>
+        </initialPeersList>
+      </builtin>
+    </rtps>
+  </participant>
+</profiles>

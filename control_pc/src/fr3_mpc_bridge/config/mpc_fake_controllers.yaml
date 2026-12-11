@@ -1,0 +1,197 @@
+# 복사본: franka_bringup/config/controllers.yaml (franka_ros2 2.7.1) + fr3_mpc_bridge 컨트롤러 추가
+# This is a namespace agnostic configuration file for the Franka FR3 robot.
+# That is to say, it is not tied to any specific namespace and can be used in
+# any namespace.
+
+
+/**:
+  controller_manager:
+    ros__parameters:
+      update_rate: 1000
+      thread_priority: 98
+
+      mpc_target_controller:
+        type: fr3_mpc_bridge/MpcTargetController
+
+      cartesian_elbow_example_controller:
+        type: franka_example_controllers/CartesianElbowExampleController
+
+      cartesian_orientation_example_controller:
+        type: franka_example_controllers/CartesianOrientationExampleController
+
+      cartesian_pose_elbow_example_controller:
+        type: franka_example_controllers/CartesianElbowExampleController
+
+      cartesian_pose_example_controller:
+        type: franka_example_controllers/CartesianPoseExampleController
+
+      cartesian_velocity_example_controller:
+        type: franka_example_controllers/CartesianVelocityExampleController
+
+      elbow_example_controller:
+        type: franka_example_controllers/ElbowExampleController
+
+      franka_robot_state_broadcaster:
+        type: franka_robot_state_broadcaster/FrankaRobotStateBroadcaster
+        state_interfaces:
+          robot_state
+
+      gravity_compensation_example_controller:
+        type: franka_example_controllers/GravityCompensationExampleController
+
+      gripper_example_controller:
+        type: franka_example_controllers/GripperExampleController
+
+      joint_impedance_example_controller:
+        type: franka_example_controllers/JointImpedanceExampleController
+
+      joint_impedance_with_ik_example_controller:
+        type: franka_example_controllers/JointImpedanceWithIKExampleController
+
+      joint_position_example_controller:
+        type: franka_example_controllers/JointPositionExampleController
+
+      joint_state_broadcaster:
+        type: joint_state_broadcaster/JointStateBroadcaster
+
+      joint_velocity_example_controller:
+        type: franka_example_controllers/JointVelocityExampleController
+
+      model_example_controller:
+        type: franka_example_controllers/ModelExampleController
+
+      move_to_start_example_controller:
+        type: franka_example_controllers/MoveToStartExampleController
+      
+      swerve_drive_controller:
+        type: franka_mobile/SwerveDriveController
+
+
+/**:
+  joint_impedance_example_controller:
+    ros__parameters:  
+      k_gains:
+        - 24.0
+        - 24.0
+        - 24.0
+        - 24.0
+        - 10.0
+        - 6.0
+        - 2.0
+      d_gains:
+        - 2.0
+        - 2.0
+        - 2.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 0.5
+
+/**:
+  franka_robot_state_broadcaster:
+    ros__parameters:
+      # Publish rate in Hz for convenience topics (current_pose, joint_states, wrenches, etc.).
+      # Full robot state always publishes at the controller update rate (1kHz).
+      convenience_publish_rate: 1000
+
+/**:
+  joint_impedance_with_ik_example_controller:
+    ros__parameters:
+      k_gains:
+        - 600.0
+        - 600.0
+        - 600.0
+        - 600.0
+        - 250.0
+        - 150.0
+        - 50.0
+      d_gains:
+        - 30.0
+        - 30.0
+        - 30.0
+        - 30.0
+        - 10.0
+        - 10.0
+        - 5.0
+
+/**:
+  move_to_start_example_controller:
+    ros__parameters:
+      k_gains:
+        - 600.0
+        - 600.0
+        - 600.0
+        - 600.0
+        - 250.0
+        - 150.0
+        - 50.0
+      d_gains:
+        - 30.0
+        - 30.0
+        - 30.0
+        - 30.0
+        - 10.0
+        - 10.0
+        - 5.0
+
+/**:
+  swerve_drive_controller:
+    ros__parameters:
+      wheel_1_link_name: argo_drive_front_link
+      wheel_2_link_name: argo_drive_rear_link
+      state_interface_prefix: tmrv0_2_
+      tf_frame_id: base
+
+      linear:
+        x:
+          has_velocity_limits    : true
+          max_velocity           : 0.35   # m/s    translational limit = 2-norm of (vx,vy,vz) <= RCU 1.75 (shared budget); 0.35/axis conservative
+          min_velocity           : -0.35  # m/s
+          has_acceleration_limits: true
+          max_acceleration       : 0.4    # m/s^2   translational accel = 2-norm <= RCU 2.0; 0.4 = 20%
+          min_acceleration       : -0.4   # m/s^2
+          has_jerk_limits        : false
+          max_jerk               : 10.0  # m/s^3
+          min_jerk               : -10.0  # m/s^3
+        y:
+          has_velocity_limits    : true
+          max_velocity           : 0.35   # m/s    translational limit = 2-norm of (vx,vy,vz) <= RCU 1.75 (shared budget); 0.35/axis conservative
+          min_velocity           : -0.35  # m/s
+          has_acceleration_limits: true
+          max_acceleration       : 0.4    # m/s^2   translational accel = 2-norm <= RCU 2.0; 0.4 = 20%
+          min_acceleration       : -0.4   # m/s^2
+          has_jerk_limits        : false
+          max_jerk               : 10.0  # m/s^3
+          min_jerk               : -10.0  # m/s^3
+      angular:
+        z:
+          has_velocity_limits    : true
+          max_velocity           : 0.5     # rad/s   rotational limit = 2-norm of (wx,wy,wz) <= RCU 0.525 (= |wz| here); 0.5 keeps a small margin
+          min_velocity           : -0.5    # rad/s
+          has_acceleration_limits: true
+          max_acceleration       : 0.3    # rad/s^2 rotational accel = 2-norm <= RCU 0.6; 0.3 = 50% (0.45 trips reflex; 0.3 tested-safe)
+          min_acceleration       : -0.3   # rad/s^2
+          has_jerk_limits        : false
+          max_jerk               : 10.0  # rad/s^3
+          min_jerk               : -10.0  # rad/s^3
+
+/**:
+  mpc_target_controller:
+    ros__parameters:
+      robot_type: "fr3"
+      # 강성/감쇠: 시작값 = 공식 예제 joint_impedance_example_controller 값
+      #   (franka_bringup/config/controllers.yaml 66-84줄)
+      k_gains: [24.0, 24.0, 24.0, 24.0, 10.0, 6.0, 2.0]       # Nm/rad
+      d_gains: [2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 0.5]            # Nm*s/rad
+      # 보호 장치 (근거: ~/franka_ws/controller_dev/fr3_limits_source.md, DECISIONS.md)
+      max_position_error: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]    # rad, (기준 - 지금) 차이 상한
+      tau_limit: [43.5, 43.5, 43.5, 43.5, 6.0, 6.0, 6.0]        # Nm, 사양 tau_max(87/12)의 절반
+      dtau_limit: [1000.0, 1000.0, 1000.0, 1000.0, 1000.0, 1000.0, 1000.0]  # Nm/s, 사양 dtau_max
+      max_ref_velocity: [1.0, 0.5, 0.75, 0.625, 1.5, 0.75, 1.5] # rad/s, 사양 권장 dq_max의 절반
+      position_limit_margin: 0.1   # rad, 사양 관절 한계에서 이만큼 안쪽까지만 목표 허용
+      target_period: 0.016667      # s, MPC 주기(60 Hz). 새 목표까지 이 시간 동안 직선으로 이음
+      target_timeout: 0.1          # s, 이 시간 넘게 목표가 없으면 그 자리에 멈춤
+      damping_mode: reference_velocity  # reference_velocity: d x (기준 속도 - 속도) / velocity: 이전 식 -d x 속도
+      ref_velocity_filter_alpha: 1.0  # 기준 속도 필터. 1.0 = 필터 없음, 작을수록 부드럽고 늦음
+      dq_filter_alpha: 0.99        # 공식 예제와 같은 값
+      debug_publish_every_n: 1     # 시험용 ~/debug 토픽 (0이면 끔)

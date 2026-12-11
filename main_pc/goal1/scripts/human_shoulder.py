@@ -1,3 +1,7 @@
+# Design memo (public repo, 2026-12)
+# Role: optional shoulder spheres of the person model and the ISO 15066 reference override for the shoulders (--human-shoulder 1).
+# In/out: person joints -> extra capsules / spheres at the shoulders; reference values from goal1/data.
+# Why: the shoulder was missing in the person capsules; the option keeps old runs reproducible (off = not imported).
 """human_shoulder.py - (shoulder 1124) rp2_mpc_rt.py --human-shoulder 1: shoulder spheres and ISO reference override.
 ShoulderSpheres(shapes_json, iso_json).apply(r, hoff) writes, in place, one sphere per entry of goal1/data/shapes_v2_shoulder.json into
 a relay record r (rp5_human_relay.py layout, offsets hoff = rp2 HOFF): slot k gets p0 = p1 = com[segment] (the message's segment centre
@@ -7,7 +11,6 @@ another shape there -> ValueError.
 .iso = {segment name: m_h_iso kg} from goal1/data/iso_ref_override.json (for g1_meff_gpu.MeffChannel.set_parts).
 Not used without the option (rp2 then never imports this file)."""
 import json, os
-import numpy as np
 G1 = os.path.expanduser(os.environ.get("EFFMASS_ROOT", "~/effmass_mpc") + "/goal1")
 SHAPES_JSON = os.path.join(G1, "data", "shapes_v2_shoulder.json")
 ISO_JSON = os.path.join(G1, "data", "iso_ref_override.json")
