@@ -37,9 +37,9 @@
 
 | 파일 | 역할 |
 |---|---|
-| **`run/run_real_step3.sh`** | 제어 PC 실행·정지 순서(단계 0 홈 ~ 단계 5 실시간 연결). `real_run.sh`가 부름 |
+| **`run/run_real_step3.sh`** | 제어 PC 실행·정지 순서(단계 0 홈 \~ 단계 5 실시간 연결). `real_run.sh`가 부름 |
 | `run/analyze_step3.py` | 실행 뒤 bag 분석(추종, 한계, 시간) |
-| `run/target_source.py` | 브리지 시험용 목표 발행(단계 1~4) |
+| `run/target_source.py` | 브리지 시험용 목표 발행(단계 1\~4) |
 | `run_fake/run_fake_step3.sh`, `run_fake_step4.sh`, `analyze_step3_fake.py` | 로봇 없이 가짜 하드웨어 리허설 |
 | `src/fr3_mpc_bridge/` | 브리지: 1 kHz ros2_control 컨트롤러, Ruckig 계획 모드 |
 | `src/c6_gateway/` | 게이트웨이: 네트워크 도메인 42 ↔ 로컬 도메인 41 |
