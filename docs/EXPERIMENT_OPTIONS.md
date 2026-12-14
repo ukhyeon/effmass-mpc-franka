@@ -1,6 +1,6 @@
 # 실험 옵션과 공식 설정
 
-실물 실험 세트(2026-12-11)에 쓴 설정이다. 옵션을 빼면 각 프로그램은 옛 동작을 그대로 한다. 값을 바꿔 시험하던 옵션도 함께 적었다.
+실물 실험 세트(2026-12-11, 2026-12-14)와 길이 막힌 장면(2026-12-14)에 쓴 설정이다. 옵션을 빼면 각 프로그램은 옛 동작을 그대로 한다. 값을 바꿔 시험하던 옵션도 함께 적었다.
 
 ## 1. 실행 명령 (메인 PC)
 
@@ -82,3 +82,34 @@ main_pc/goal1/scripts/real_run.sh main_pc/goal1/real/scenes/scene_main_1.json 20
 | 사람 노드·인식의 겹쳐 돌리기 | 보디 트래킹과 몸 모델을 겹쳐 실행 | 더 느려져 쓰지 않음 |
 
 결정되면 공식 설정으로 올리거나 지운다.
+
+## 5. 길이 막힌 장면 (README 1.3절)
+
+지나가는 데모와 같은 옵션에서 다음이 다르다. 장면은 effmass-mpc의 멈춤 데모 장면 `demo/stop/scene_final.json`, 실행 시간은 31 s, 한 목표 구간의 최대 시간은 6 s다. 그리고 프로파일 한 줄이 다르다(아래 표). 명령은 `~/effmass_mpc`에서 실행하고, `E`와 `U`는 1절과 같다.
+
+```bash
+# h1_choice.env의 PROFILE 한 줄을 사본 프로파일로 바꾼다(사람 실행은 --profile을 받지 않는다)
+sed -i 's#^PROFILE=goal1/config/real_slowc_i3.yml$#PROFILE=goal1/config/real_slowc_i3_hold0.yml#' goal1/config/h1_choice.env
+X="--speed 0.5 --smooth --pose none --e2e --plan-pub --leg-timeout 6"
+goal1/scripts/real_run.sh demo/stop/scene_final.json 31 --human $E $X --trial 1
+goal1/scripts/real_run.sh demo/stop/scene_final.json 31 --human-replay <유효질량 실행>_human.npz $U $X --trial 2
+# 끝나면 PROFILE 줄을 goal1/config/real_slowc_i3.yml로 되돌린다
+```
+
+| 프로파일 | `human_loss_hold_s` | 사람 기록이 끊기면 |
+|---|---|---|
+| `goal1/config/real_slowc_i3.yml` (지나가는 데모) | 0.5 s | 0.1 s 무소식이면 놓침으로 보고, 0.5 s 뒤 사람 비용을 끈다 |
+| `goal1/config/real_slowc_i3_hold0.yml` (길이 막힌 장면) | 0.0 | 놓침 처리를 하지 않는다. 마지막으로 받은 사람을 계속 피한다 |
+
+왜 바꿨나: 이 장면에서는 로봇이 사람 팔 바로 앞에서 기다린다. 이때 인식이 잠깐 끊기면 0.5 s 설정은 사람 비용을 꺼서 로봇이 목표점(팔 쪽)으로 더 다가간다. 그래서 인식이 끊겨도 마지막 사람을 계속 피하는 0.0 사본을 썼다. 두 파일은 이 한 줄만 다르다.
+
+SIL로 확인한 것(같은 장면, 시뮬레이션 데모의 고정 사람, 사람 기록 2 s를 지운 사본):
+
+| 설정 | 끊긴 동안 가장 가까운 간격: 유효질량 회피 | 균일 회피 |
+|---|---|---|
+| 0.0 | 23.6 cm (끊김 없이 기다린 간격 23.4 cm) | 14.4 cm (14.9 cm) |
+| 0.5 | 6.2 cm, 17.2 cm 더 다가감 | 6.7 cm, 8.2 cm 더 다가감 |
+
+- 끊김이 없으면 두 설정의 결과는 비트 단위로 같았다.
+- 0.0이어도 MPC는 마지막 사람을 마지막 분절 속도로 앞으로 옮겨 본다. 사람 분절 속도 0.04 m/s가 로봇 반대쪽으로 남은 채 2 s 끊기면, 유효질량 회피 4.1 cm, 균일 회피 5.9 cm 더 다가갔다.
+- 사람을 놓쳤을 때 로봇을 멈추는 옵션은 실행기에 없다. 실물 실행 중에는 사람이 비상정지 위에 손을 두었다.

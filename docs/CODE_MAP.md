@@ -25,7 +25,8 @@
 | `goal1/real/rp5_synth_human.py` | 카메라 없이 합성 사람 |
 | `goal1/real/replay/rp5_replay_human.py` | 이전 실행의 사람 기록 재생 |
 | `goal1/real/scenes/make_scenes.py` | 장면 만들기·점검(CPU) |
-| **`goal1/real/analysis/set_table.py`** | README 비교 표를 csv에서 다시 냄 |
+| **`goal1/real/analysis/set_table.py`** | README 비교 표(세트별, 세 세트 합침)를 csv에서 다시 냄 |
+| **`goal1/real/analysis/block_table.py`** | README 길이 막힌 장면 표(기다린 간격, 왼 아래팔 사람 쪽 유효질량)를 csv에서 다시 냄 |
 | `goal1/real/analysis/metrics_core.py` | 경로 지표 정의(비켜 간 거리, 한 번에 비켜 갔나, 멈춤) |
 | `goal1/real/analysis/exp_ana.py` | 실행 기록 표(도착, 간격, 멈춤, 한계) |
 | `goal1/real/analysis/set_pose.py` | 실행 기록에 사람 자세 이름 적기 |
@@ -52,11 +53,13 @@
 
 | 파일 | 내용 |
 |---|---|
-| `main_pc/goal1/real/analysis/data/set1211_tcp.csv` | 실물 실험 세트 4회의 손끝 경로, 목표 번호, MPC 간격(사람 데이터 없음) |
+| `main_pc/goal1/real/analysis/data/real_sets_tcp.csv` | 실물 실험 세 세트 10회의 손끝 경로, 목표 번호, MPC 간격(사람 데이터 없음) |
+| `main_pc/goal1/real/analysis/data/block_tcp.csv` | 길이 막힌 장면 2회의 손끝 경로, 목표 번호, MPC 간격, 왼 아래팔까지 MPC 간격과 그 사람 쪽 유효질량(사람 자세 없음) |
 | `main_pc/goal1/real/scenes/scene_main_1.json` | 실물 실험 세트 장면(목표 A, 통과점 V, 목표 B) |
 | `main_pc/goal1/real/scenes/scene_C1k_rp5floor.json` | `rp4_run.sh`의 기본 장면(c1k) |
 | `main_pc/goal1/real/switches/*` | MPC·브리지 스위치 파일([EXPERIMENT_OPTIONS.md](EXPERIMENT_OPTIONS.md)) |
 | `main_pc/goal1/config/real_slowc_i3.yml` | 실물 MPC 프로파일(공식) |
+| `main_pc/goal1/config/real_slowc_i3_hold0.yml` | 위 프로파일에서 `human_loss_hold_s`만 0.0. 길이 막힌 장면에 씀([EXPERIMENT_OPTIONS.md](EXPERIMENT_OPTIONS.md) 5절) |
 | `main_pc/goal1/config/real_slowc_acc10.yml` | 사람 없는 실행의 옛 기본 프로파일 |
 | `main_pc/goal1/config/live_frame_rp5.yml` | 카메라 → 로봇 좌표 변환 틀 |
 | `main_pc/goal1/config/base_exclude.yaml` | 받침대 제외 구역 |
@@ -67,6 +70,7 @@
 | `control_pc/switches/BRIDGE_PLAN_ON` | 브리지 계획 모드 설정 |
 | `control_pc/profiles/*.xml.template` | 게이트웨이, 제어 PC 네트워크 도구, 메인 PC의 DDS 프로필 틀(주소 자리 표시) |
 | `media/live_effmass_A.gif` | 실물, 실제 사람, 유효질량 회피 |
-| `media/compare_A.gif` | 실물, 같은 사람 자세에서 균일과 유효질량 비교 |
+| `media/compare_A.gif` | 실물, 같은 사람 자세에서 유효질량(왼쪽)과 균일(오른쪽) 비교 |
+| `media/block_A.gif` | 실물, 길이 막혔을 때 두 방식이 기다린 자리 |
 | `media/sim2real_scatter.png` | 통과별 실물 대 SIL 산점도 |
 | `media/system_architecture.png` | 시스템 구성 |

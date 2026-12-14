@@ -1,8 +1,10 @@
-"""set_table.py - rebuild the README comparison table of the real-robot set (2026-12-11) from the robot TCP csv alone.
+"""set_table.py - rebuild the README comparison tables of the real-robot sets from the robot TCP csv alone.
+A set = one effective-mass run with the live person, uniform runs that replay that run's person record, and one no-human run
+(set 1 on 2026-12-11, sets 2 and 3 on 2026-12-14). Each set is judged against its own no-human run.
 Role: per lap of each run, the detour (how far the TCP moved away from the person, relative to the no-human path of the same lap), the
 minimum gap the MPC saw, arrival and pass time; then the effmass / uniform mean +- sample std over the laps that are compared, and the
-number of goal arrivals in the 20 s run.
-In : data/set1211_tcp.csv (robot TCP in the robot base frame, goal index, MPC gap; no human data) and ../scenes/scene_main_1.json
+number of goal arrivals in the 20 s run; one table per set and one over all sets (laps pooled).
+In : data/real_sets_tcp.csv (set, run, robot TCP in the robot base frame, goal index, MPC gap; no human data) and ../scenes/scene_main_1.json
      (detour direction u, pass window t / c, goal B).
 Out: a text table on stdout (and --json <file>).
 Why: the README numbers can be checked without the raw records, the person's recording or a GPU.
@@ -13,7 +15,7 @@ Definitions (the same functions as the original analysis):
            whose offset direction lies within 60 deg of u.
   min gap = smallest MPC gap d of the lap (robot collision spheres to the person's capsules, 2 cm sphere buffer included).
   compared laps = laps >= 2 that arrived (lap 1 starts from home, not from A).
-Usage: python3 set_table.py [--csv data/set1211_tcp.csv] [--scene ../scenes/scene_main_1.json] [--json out.json]"""
+Usage: python3 set_table.py [--csv data/real_sets_tcp.csv] [--scene ../scenes/scene_main_1.json] [--json out.json]"""
 import argparse, csv, json, os
 import numpy as np
 
@@ -25,13 +27,13 @@ ARRIVE_TOL = 0.06         # lap arrival: switch away from B within this distance
 
 
 def read_runs(path):
-    """run id -> dict(method, person, goal_idx (N,), tcp (N,3), gap (N,) with nan where no person was near)"""
+    """(set, run id) -> dict(set, method, person, goal_idx (N,), tcp (N,3), gap (N,) with nan where no person was near)"""
     rows = {}
     for r in csv.DictReader(open(path)):
-        rows.setdefault(r["run"], []).append(r)
+        rows.setdefault((r.get("set", "1"), r["run"]), []).append(r)
     runs = {}
     for rid, L in rows.items():
-        runs[rid] = dict(method=L[0]["method"], person=L[0]["person"], goal_idx=np.array([int(r["goal_idx"]) for r in L]),
+        runs[rid] = dict(set=rid[0], method=L[0]["method"], person=L[0]["person"], goal_idx=np.array([int(r["goal_idx"]) for r in L]),
                          tcp=np.array([[float(r["tcp_x"]), float(r["tcp_y"]), float(r["tcp_z"])] for r in L]),
                          gap=np.array([float(r["gap_m"]) if r["gap_m"] else np.nan for r in L]))
     return runs
@@ -75,40 +77,48 @@ def mean_std(x):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--csv", default=os.path.join(HERE, "data", "set1211_tcp.csv"))
+    ap.add_argument("--csv", default=os.path.join(HERE, "data", "real_sets_tcp.csv"))
     ap.add_argument("--scene", default=os.path.join(HERE, "..", "scenes", "scene_main_1.json"))
     ap.add_argument("--json", default="")
     a = ap.parse_args()
-    scene = json.load(open(a.scene)); runs = read_runs(a.csv)
-    base_runs = [r for r in runs.values() if r["person"] == "none"]
-    laps, summary = [], {}
-    for n in range(1, max(n_laps(r) for r in runs.values()) + 1):
-        legs = [leg for m, leg in (judge_lap(r, scene, n, None) for r in base_runs) if m and m["arrive"]]
-        if not legs:
-            continue
-        base = MC.polyline_mean(legs)
-        for rid, r in runs.items():
-            m, _ = judge_lap(r, scene, n, base)
-            if m:
-                laps.append(dict(run=rid, method=r["method"], person=r["person"], **m))
-    print("%-17s %-8s %-7s %3s %7s %6s %8s %9s %8s %5s" % ("run", "method", "person", "lap", "t0 s", "arrive", "pass s", "detour cm", "gap cm", "arc"))
+    scene = json.load(open(a.scene)); runs = read_runs(a.csv); laps = []
+    for st in sorted({r["set"] for r in runs.values()}):   # each set against its own no-human run
+        set_runs = {rid: r for rid, r in runs.items() if r["set"] == st}; base_runs = [r for r in set_runs.values() if r["person"] == "none"]
+        for n in range(1, max(n_laps(r) for r in set_runs.values()) + 1):
+            legs = [leg for m, leg in (judge_lap(r, scene, n, None) for r in base_runs) if m and m["arrive"]]
+            if not legs:
+                continue
+            base = MC.polyline_mean(legs)
+            for rid, r in set_runs.items():
+                m, _ = judge_lap(r, scene, n, base)
+                if m:
+                    laps.append(dict(set=st, run=rid[1], method=r["method"], person=r["person"], **m))
+    print("%-3s %-17s %-8s %-7s %3s %7s %6s %8s %9s %8s %5s" % ("set", "run", "method", "person", "lap", "t0 s", "arrive", "pass s", "detour cm", "gap cm", "arc"))
     for L in laps:
-        print("%-17s %-8s %-7s %3d %7.2f %6s %8.2f %9.2f %8.1f %5s" % (L["run"], L["method"], L["person"], L["lap"], L["t0_s"], L["arrive"],
-                                                                     L["pass_s"], L["detour_cm"], L["min_gap_cm"], L["one_arc"]))
-    print()
-    for label, pick in (("effmass", lambda L: L["method"] == "effmass"),
-                        ("uniform", lambda L: L["method"] == "uniform" and L["person"] != "none"),
-                        ("no_human", lambda L: L["person"] == "none")):
-        sel = [L for L in laps if pick(L) and L["lap"] >= 2 and L["arrive"]]
-        arrivals = {rid: int(np.sum(np.diff(r["goal_idx"]) != 0)) for rid, r in runs.items() if pick(dict(method=r["method"], person=r["person"]))}
-        s = dict(n_laps=len(sel), detour_cm=mean_std([L["detour_cm"] for L in sel]), min_gap_cm=mean_std([L["min_gap_cm"] for L in sel]),
-                 pass_s=mean_std([L["pass_s"] for L in sel]), arrivals_20s=arrivals)
-        summary[label] = s
-        print("%-9s laps %d | detour %.1f +- %.1f cm | min gap %.1f +- %.1f cm | pass %.2f +- %.2f s | arrivals in 20 s %s" % (
-            label, s["n_laps"], *s["detour_cm"], *s["min_gap_cm"], *s["pass_s"], s["arrivals_20s"]))
-    d = summary["effmass"]["detour_cm"][0] - summary["uniform"]["detour_cm"][0]
-    g = summary["effmass"]["min_gap_cm"][0] - summary["uniform"]["min_gap_cm"][0]
-    print("effmass - uniform: detour %+.1f cm, min gap %+.1f cm" % (d, g))
+        print("%-3s %-17s %-8s %-7s %3d %7.2f %6s %8.2f %9.2f %8.1f %5s" % (L["set"], L["run"], L["method"], L["person"], L["lap"], L["t0_s"], L["arrive"],
+                                                                           L["pass_s"], L["detour_cm"], L["min_gap_cm"], L["one_arc"]))
+    summary = {}
+    for st in sorted({r["set"] for r in runs.values()}) + ["all"]:
+        print("\n%s" % ("all sets (laps pooled)" if st == "all" else "set %s" % st)); summary[st] = {}
+        for label, pick in (("effmass", lambda L: L["method"] == "effmass"),
+                            ("uniform", lambda L: L["method"] == "uniform" and L["person"] != "none"),
+                            ("no_human", lambda L: L["person"] == "none")):
+            sel = [L for L in laps if pick(L) and L["lap"] >= 2 and L["arrive"] and st in ("all", L["set"])]
+            arrivals = {"%s/%s" % rid: int(np.sum(np.diff(r["goal_idx"]) != 0)) for rid, r in runs.items()
+                        if pick(dict(method=r["method"], person=r["person"])) and st in ("all", r["set"])}
+            s = dict(n_laps=len(sel), detour_cm=mean_std([L["detour_cm"] for L in sel]), min_gap_cm=mean_std([L["min_gap_cm"] for L in sel]),
+                     pass_s=mean_std([L["pass_s"] for L in sel]), arrivals_20s=arrivals)
+            summary[st][label] = s
+            print("%-9s laps %2d | detour %.1f +- %.1f cm | min gap %.1f +- %.1f cm | pass %.2f +- %.2f s | arrivals in 20 s %s" % (
+                label, s["n_laps"], *s["detour_cm"], *s["min_gap_cm"], *s["pass_s"], " ".join(str(v) for v in arrivals.values())))
+        e = [L for L in laps if L["method"] == "effmass" and L["lap"] >= 2 and L["arrive"] and st in ("all", L["set"])]
+        u = [L for L in laps if L["method"] == "uniform" and L["person"] != "none" and L["lap"] >= 2 and L["arrive"] and st in ("all", L["set"])]
+        summary[st]["no_overlap"] = dict(detour=min(L["detour_cm"] for L in e) > max(L["detour_cm"] for L in u),
+                                         min_gap=min(L["min_gap_cm"] for L in e) > max(L["min_gap_cm"] for L in u))
+        print("no overlap (every effmass lap above every uniform lap): detour %s, min gap %s" % (summary[st]["no_overlap"]["detour"], summary[st]["no_overlap"]["min_gap"]))
+    d = summary["all"]["effmass"]["detour_cm"][0] - summary["all"]["uniform"]["detour_cm"][0]
+    g = summary["all"]["effmass"]["min_gap_cm"][0] - summary["all"]["uniform"]["min_gap_cm"][0]
+    print("all sets, effmass - uniform: detour %+.1f cm, min gap %+.1f cm" % (d, g))
     if a.json:
         json.dump(dict(laps=laps, summary=summary), open(a.json, "w"), indent=1)
 
