@@ -1,6 +1,6 @@
 // Design memo (public repo, 2026-12)
 // Role: gateway between the network (main PC, ROS domain 42, wired card) and the local bridge domain 41 (loopback), two DDS contexts in one process.
-// In/out: /mpc/joint_trajectory from the main PC -> the bridge's target topic; progress file for the run script.
+// In/out: /mpc/joint_trajectory from the main PC -> the bridge's target topic (with forward_plan, the whole plan first, on the plan topic); progress file for the run script.
 // Why: the real-time bridge stays localhost-only; only this process talks to the network.
 // C-6 gateway (2026-11-19, two-context version). One ordinary (non-real-time) process between the main PC and
 // fr3_mpc_bridge. It joins two ROS networks at the same time, each with its own rclcpp context, DDS participant,
@@ -37,6 +37,13 @@
 //   FASTRTPS_DEFAULT_PROFILES_FILE must not be set; ROS_LOCALHOST_ONLY is ignored (set to 0 for both contexts).
 // Node parameters (both nodes get the command line; read on the network node): as before (topics, send_velocity,
 // joint_names, log_csv, log_capacity, state_in_depth).
+//
+// (night1202 copy, 2026-12-02) forward_plan (default false = old behaviour): also publish the whole trajectory on
+// plan_out_topic (/NS_1/mpc_target_controller/plan), Float64MultiArray, BEFORE the usual 7-value target:
+//   [0] 1 (layout version) [1] header.stamp [s] [2] n points (1..16, extra points dropped and counted)
+//   [3] velocities present (1/0) [4] accelerations present (1/0), then per point: time_from_start [s], positions 7,
+//   velocities 7, accelerations 7 (0 when absent), joints in joint_names order. Fixed length 5 + 16 x 22.
+// A point with a wrong position / velocity / acceleration count or NaN rejects the message (same counters as before).
 //
 // stats layout ([i] = value, all counters cumulative since start):
 //  [0] system time s  [1] targets received  [2] forwarded  [3] rejected (all reasons)
@@ -223,6 +230,8 @@ class Gateway : public rclcpp::Node {
     // Lets run_real_step3.sh --end-after-idle see target progress without ROS tools. Empty = off (old behaviour).
     progress_file_ = declare_parameter<std::string>("progress_file", "");
     const auto log_capacity = declare_parameter<int>("log_capacity", 200000);
+    forward_plan_ = declare_parameter<bool>("forward_plan", false);   // (night1202)
+    const auto plan_out = declare_parameter<std::string>("plan_out_topic", "/NS_1/mpc_target_controller/plan");
     expected_ = declare_parameter<std::vector<std::string>>(
         "joint_names", {"fr3_joint1", "fr3_joint2", "fr3_joint3", "fr3_joint4", "fr3_joint5", "fr3_joint6",
                         "fr3_joint7"});
@@ -237,6 +246,11 @@ class Gateway : public rclcpp::Node {
     const auto qos = rclcpp::QoS(1).best_effort();
     // control side (bridge's domain, loopback only)
     target_pub_ = ctrl_->create_publisher<std_msgs::msg::Float64MultiArray>(target_out, qos);
+    if (forward_plan_) {   // (night1202)
+      plan_out_.data.assign(kPlanHead + kPlanMax * kPlanPt, 0.0);
+      plan_pub_ = ctrl_->create_publisher<std_msgs::msg::Float64MultiArray>(plan_out, qos);
+      RCLCPP_INFO(get_logger(), "night1202: forward_plan on -> %s (max %d points)", plan_out.c_str(), kPlanMax);
+    }
     state_sub_ = ctrl_->create_subscription<sensor_msgs::msg::JointState>(
         state_in, rclcpp::QoS(static_cast<size_t>(std::max<int64_t>(1, state_in_depth))).best_effort(),
         [this](sensor_msgs::msg::JointState::ConstSharedPtr m) { onState(*m); });
@@ -283,6 +297,10 @@ class Gateway : public rclcpp::Node {
         std::fprintf(s, "%s=%.6f\n", names[i], stats_.data[static_cast<size_t>(i)]);
       }
       std::fprintf(s, "start_sys_ns=%lld\n", static_cast<long long>(start_sys_ns_));
+      if (forward_plan_) {   // (night1202)
+        std::fprintf(s, "plans_forwarded=%llu\nplan_dropped_points=%llu\n", static_cast<unsigned long long>(plans_forwarded_),
+                     static_cast<unsigned long long>(plan_dropped_points_));
+      }
       std::fprintf(s, "transports=%s\n", transports_.c_str());
       std::fclose(s);
     }
@@ -298,6 +316,30 @@ class Gateway : public rclcpp::Node {
     const uint64_t seq = received_.fetch_add(1, std::memory_order_relaxed) + 1;
     const uint8_t st = check(m);
     int64_t pub_sys = 0;
+    if (st == kOk && forward_plan_) {   // (night1202) whole plan first, then the usual target
+      auto& d = plan_out_.data;
+      const size_t n = std::min(m.points.size(), static_cast<size_t>(kPlanMax));
+      if (m.points.size() > n) plan_dropped_points_ += m.points.size() - n;
+      const bool hv = !m.points[0].velocities.empty(), ha = !m.points[0].accelerations.empty();
+      d[0] = 1.0;
+      d[1] = static_cast<double>(m.header.stamp.sec) + 1e-9 * static_cast<double>(m.header.stamp.nanosec);
+      d[2] = static_cast<double>(n);
+      d[3] = hv ? 1.0 : 0.0;
+      d[4] = ha ? 1.0 : 0.0;
+      for (size_t k = 0; k < n; ++k) {
+        const auto& q = m.points[k];
+        const size_t b = kPlanHead + k * kPlanPt;
+        d[b] = static_cast<double>(q.time_from_start.sec) + 1e-9 * static_cast<double>(q.time_from_start.nanosec);
+        for (int i = 0; i < kN; ++i) {
+          const size_t src = static_cast<size_t>(map_[i]);
+          d[b + 1 + i] = q.positions[src];
+          d[b + 1 + kN + i] = hv ? q.velocities[src] : 0.0;
+          d[b + 1 + 2 * kN + i] = ha ? q.accelerations[src] : 0.0;
+        }
+      }
+      plan_pub_->publish(plan_out_);
+      ++plans_forwarded_;
+    }
     if (st == kOk) {
       const auto& p = m.points[0];
       for (int i = 0; i < kN; ++i) {
@@ -345,6 +387,20 @@ class Gateway : public rclcpp::Node {
     }
     if (send_velocity_ && p.velocities.size() != static_cast<size_t>(kN)) {
       return kVelCount;
+    }
+    if (forward_plan_) {   // (night1202) every forwarded point must be complete and finite
+      const bool hv = !p.velocities.empty(), ha = !p.accelerations.empty();
+      const size_t n = std::min(m.points.size(), static_cast<size_t>(kPlanMax));
+      for (size_t k = 0; k < n; ++k) {
+        const auto& q = m.points[k];
+        if (q.positions.size() != static_cast<size_t>(kN)) return kPosCount;
+        if ((hv && q.velocities.size() != static_cast<size_t>(kN)) || (!hv && !q.velocities.empty())) return kVelCount;
+        if ((ha && q.accelerations.size() != static_cast<size_t>(kN)) || (!ha && !q.accelerations.empty())) return kVelCount;
+        for (int i = 0; i < kN; ++i) {
+          if (!std::isfinite(q.positions[static_cast<size_t>(i)]) || (hv && !std::isfinite(q.velocities[static_cast<size_t>(i)])) ||
+              (ha && !std::isfinite(q.accelerations[static_cast<size_t>(i)]))) return kNotFinite;
+        }
+      }
     }
     for (int i = 0; i < kN; ++i) {
       if (!std::isfinite(p.positions[static_cast<size_t>(i)])) {
@@ -405,6 +461,13 @@ class Gateway : public rclcpp::Node {
   std::string progress_file_;
   std::string transports_;
   std::array<int, kN> map_{};                    // network thread only
+  // (night1202) forward_plan
+  static constexpr int kPlanMax = 16;
+  static constexpr size_t kPlanHead = 5, kPlanPt = 1 + 3 * kN;
+  bool forward_plan_{false};
+  std_msgs::msg::Float64MultiArray plan_out_;    // network thread only
+  uint64_t plans_forwarded_{0}, plan_dropped_points_{0};   // network thread only (read after the stop)
+  rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr plan_pub_;   // ctrl
   std_msgs::msg::Float64MultiArray out_;         // network thread only
   std_msgs::msg::Float64MultiArray stats_;       // network thread (timer), then main thread after the stop
   std::vector<LogRow> log_;                      // network thread only (read after the stop)
