@@ -48,7 +48,7 @@ Ubuntu 22.04, NVIDIA GPU, ROS 2 Humble 환경이다.
 - 제어 PC 쪽 실행 중에는 ROS 명령줄 도구(`topic hz`, `topic echo`, `param get`, `control list_controllers`)를 쓰지 않는다. 실시간 루프와 겹쳐 로봇이 `communication_constraints_violation`으로 멈춘 일이 있다. 기록은 ros2 bag만 쓴다.
 - 브리지는 단계 시작 전에 한 번만 켜고, 실행 중에 껐다 켜지 않는다.
 - **정지 순서(`run_real_step3.sh`):**
-  1. 목표 보내기를 멈춘다. 브리지는 목표가 0.1 s 끊기면 가속도·저크 한계 안에서 감속해 그 자리에 선다.
+  1. 목표 보내기를 멈춘다. 계획 모드(공식 설정)의 브리지는 마지막 계획을 받은 뒤 50 ms에 목표를 그 계획의 첫 점(속도 0)으로 바꾼다. 로봇은 이미 그 점을 지나 있어 그쪽으로 조금 되돌아간다. 0.1 s에는 가속도·저크 한계 안에서 감속해 선다. 계획 모드를 끄면 되돌아가지 않고, 0.1 s에 감속해 조금 더 간 자리에 선다.
   2. 명령을 쥔 컨트롤러(브리지)를 `switch_controllers --deactivate`로 끈다. 로봇의 제어 모드가 정상 종료된다.
   3. 컨트롤러가 꺼졌는지와 launch 로그의 새 오류(reflex, libfranka)를 확인한 뒤 launch를 내린다. 게이트웨이는 그 뒤에 내린다.
 - 메인 PC에서 Ctrl+C는 MPC 프로세스에만 SIGINT를 보낸다. 제어 PC 쪽 정지 순서는 위와 같이 진행된다.
