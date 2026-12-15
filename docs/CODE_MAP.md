@@ -74,3 +74,5 @@
 | `media/block_A.gif` | 실물, 길이 막혔을 때 두 방식이 기다린 자리 |
 | `media/sim2real_scatter.png` | 통과별 실물 대 SIL 산점도 |
 | `media/system_architecture.png` | 시스템 구성 |
+| `media/stop_test.png` | 움직이는 중 계획이 끊겼을 때 관절 4의 정지(지금 브리지와 옛 브리지) |
+| `docs/ENGINEERING_NOTES.md` | 하위 제어기 시험: 움직이는 중 계획이 끊겼을 때의 정지 |
